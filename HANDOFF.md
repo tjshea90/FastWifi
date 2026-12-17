@@ -8,8 +8,10 @@ Package com.tj.fastwifi. One APK, choose Phone or Tablet on first start.
 - Engine end-to-end test passes on Linux: `bash tools/test.sh` (30 checks).
 - Prefs, PhoneService (relay + Wi-Fi Direct group), TabletNet, TabletVpn, MainActivity, BootReceiver, manifest written; whole app type-checks with javac against android-all 14 (see below).
 
+- v1.0.1 built and released by GitHub Actions (76 KB APK, engine test passed on the runner too).
+
 ## Next
-- Watch the GitHub Actions build; fix what it finds; test on real devices (not done by Claude: no device access).
+- Tj tests on a phone and the MT8168 tablet; fix what he reports. Nothing was tested on real devices by Claude (no device access).
 
 ## How to resume
 - Read this file, then `git log --oneline`. Build happens on GitHub Actions (.github/workflows/build.yml); local Gradle cannot reach dl.google.com from the cloud container.
