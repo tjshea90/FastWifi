@@ -1,0 +1,51 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.tj.fastwifi'
+    compileSdk 34
+
+    def runNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+    def versionBase = (project.findProperty('versionBase') ?: '1.0')
+
+    defaultConfig {
+        // Its own id: installs beside LinkMeter (com.tj.linkmeter) and never replaces it.
+        applicationId 'com.tj.fastwifi'
+        minSdk 29          // the tablet is Android 10 (API 29)
+        // 34 on purpose (as LinkMeter): below 35 so no forced edge-to-edge, and far below 37, where
+        // ACCESS_LOCAL_NETWORK would block the tablet -> phone relay (port 8767) until granted.
+        targetSdk 34
+        versionCode runNumber
+        versionName "${versionBase}.${runNumber}"
+    }
+
+    // A fixed key kept in the repo, so every build installs as an update over the previous one. Sideload only.
+    signingConfigs {
+        fixed {
+            storeFile file('fastwifi.keystore')
+            storePassword 'fastwifi'
+            keyAlias 'fastwifi'
+            keyPassword 'fastwifi'
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.fixed
+        }
+        release {
+            minifyEnabled true
+            shrinkResources true
+            signingConfig signingConfigs.fixed
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// No libraries at all: the tablet is a 2 GB Android 10 Go device.
