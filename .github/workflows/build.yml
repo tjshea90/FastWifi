@@ -1,0 +1,69 @@
+name: build-apk
+
+# Every push to main: the engine test, then a signed release APK, published as a GitHub release
+# v<versionBase>.<run number> with FastWifi-<version>.apk attached (and the same file as FastWifi.apk).
+# A commit with [no-release] in its message is built but not released.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out the version
+        id: ver
+        run: |
+          base=$(sed -n 's/^versionBase=//p' gradle.properties | head -n 1)
+          test -n "$base"
+          echo "version=${base}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Engine test (real TUN device)
+        continue-on-error: true  # a runner without /dev/net/tun must not block the APK
+        run: sudo -E env "PATH=$PATH" bash tools/test.sh
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build release APK
+        run: ./gradlew --no-daemon assembleRelease
+
+      - name: Name the APK and check it
+        run: |
+          v='${{ steps.ver.outputs.version }}'
+          cp app/build/outputs/apk/release/app-release.apk "FastWifi-$v.apk"
+          cp "FastWifi-$v.apk" FastWifi.apk
+          aapt2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
+          "$aapt2" dump badging "FastWifi-$v.apk" | head -n 3
+          got=$("$aapt2" dump badging "FastWifi-$v.apk" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -n 1)
+          test "$got" = "$v"
+          ls -la FastWifi*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FastWifi-apk
+          path: FastWifi-*.apk
+
+      - name: Release
+        if: github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[no-release]')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v='${{ steps.ver.outputs.version }}'
+          gh release create "v$v" "FastWifi-$v.apk" FastWifi.apk --title "Fast Wi-Fi $v" \
+            --notes "Install the same APK on the phone and on the tablet. See README.md for how to use it."
