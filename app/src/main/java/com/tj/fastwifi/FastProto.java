@@ -17,7 +17,7 @@ final class FastProto {
     private FastProto() {}
 
     /** The phone's relay port, for TCP and for UDP (8765 is the phone's control port). */
-    static final int PORT = 8767;
+    static final int PORT = 8797; // not LinkMeter's 8767: both apps can be installed and on at once
     static final int VERSION = 1;
 
     /** TCP: what the tablet sends first on every relay connection. */
@@ -47,14 +47,14 @@ final class FastProto {
     // ------------------------------------------------------------------------------------------- the key
 
     /**
-     * The relay key of a paired tablet: the first 16 bytes of HMAC-SHA256(pairing secret, "linkmeter fast v1"). Both devices know the
+     * The relay key of a paired tablet: the first 16 bytes of HMAC-SHA256(code, "fastwifi v1"; LinkMeter uses its own label). Both devices know the
      * secret, so nothing has to be exchanged, and a new pairing gives a new key. The secret itself never travels with relay traffic.
      */
     static byte[] key(String secret) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
-            byte[] full = mac.doFinal("linkmeter fast v1".getBytes(StandardCharsets.US_ASCII));
+            byte[] full = mac.doFinal("fastwifi v1".getBytes(StandardCharsets.US_ASCII));
             byte[] k = new byte[KEY_LEN];
             System.arraycopy(full, 0, k, 0, KEY_LEN);
             return k;

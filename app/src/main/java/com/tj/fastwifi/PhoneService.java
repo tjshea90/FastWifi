@@ -35,7 +35,7 @@ import java.util.List;
 
 /**
  * Phone side. Two things, both taken from LinkMeter's Fast Wi-Fi (its docs/FAST_WIFI.md):
- * 1. The relay ({@link FastRelayCore}, port 8767): the tablet's connections are opened by THIS app, so they are the phone's own traffic,
+ * 1. The relay ({@link FastRelayCore}, port 8797): the tablet's connections are opened by THIS app, so they are the phone's own traffic,
  *    not tethered traffic. Only a tablet that knows the code gets in ({@link FastProto#key} of {@link Prefs#code}), and only from a private
  *    address on the phone's Wi-Fi side. DNS goes to the phone's own resolver. A partial wake lock is held only while traffic flows.
  * 2. In "own network" mode, a Wi-Fi Direct group {@link Prefs#NET_NAME} on 2.4 GHz with the code as its password (the hotspot stays off),
@@ -187,7 +187,7 @@ public class PhoneService extends Service {
             running = true;
         } catch (IOException e) {
             core = null;
-            relayErr = "Port " + FastProto.PORT + " could not be opened: " + e.getMessage();
+            relayErr = "Port " + FastProto.PORT + " is taken by another app (" + e.getMessage() + "). An older Fast Wi-Fi still running? Restart the phone.";
             running = true; // the service runs and says why
         }
     }
@@ -300,7 +300,31 @@ public class PhoneService extends Service {
         }
         groupErr = "Starting the network...";
         note();
-        // A group from an earlier run (or another app) makes the new one fail as "busy": remove it first, then make ours.
+        // A group of ours from an earlier run makes the new one fail as "busy": remove it first, then make ours. A group of ANOTHER app
+        // (LinkMeter's, a phone's own sharing feature) is left alone: this app never turns off another app's network.
+        p2p.requestGroupInfo(channel, g -> {
+            if (g != null && !ours(g.getNetworkName())) {
+                groupUp = false;
+                foreign = true;
+                groupErr = "Another app's Wi-Fi Direct network (" + g.getNetworkName() + ") is on, and a phone has only one. Turn it off in"
+                        + " that app (LinkMeter's Fast Wi-Fi, for one); this network then starts by itself.";
+                note();
+                return;
+            }
+            foreign = false;
+            replaceGroup();
+        });
+    }
+
+    /** Our name, or the name this phone gave our group last time (some phones ignore the name asked for). */
+    private boolean ours(String name) {
+        return Prefs.NET_NAME.equals(name) || (name != null && name.equals(ourName));
+    }
+
+    private volatile String ourName = "";
+    private volatile boolean foreign;
+
+    private void replaceGroup() {
         p2p.removeGroup(channel, new WifiP2pManager.ActionListener() {
             @Override
             public void onSuccess() {
@@ -357,6 +381,7 @@ public class PhoneService extends Service {
                 if (g != null && g.isGroupOwner()) {
                     groupUp = true;
                     againTries = 0;
+                    ourName = g.getNetworkName();
                     groupErr = Prefs.NET_NAME.equals(g.getNetworkName()) ? ""
                             : "This phone named the network " + g.getNetworkName() + " (pick that one on the tablet).";
                     note();
@@ -385,9 +410,9 @@ public class PhoneService extends Service {
     private static String reason(int r) {
         switch (r) {
             case WifiP2pManager.P2P_UNSUPPORTED:
-                return "This phone does not offer Wi-Fi Direct groups. Use \"Over my hotspot\" instead.";
+                return "This phone does not offer Wi-Fi Direct groups. Untick \"Phone's own network\" and use the hotspot instead.";
             case WifiP2pManager.BUSY:
-                return "Wi-Fi Direct is busy. Is the phone's hotspot still on? Turn it off.";
+                return "Wi-Fi Direct is busy. Turn the phone's hotspot off, and Fast Wi-Fi in LinkMeter if it is on.";
             case WifiP2pManager.ERROR:
                 return "Wi-Fi Direct had an internal error. Switch the phone's Wi-Fi off and on.";
             default:
@@ -395,27 +420,32 @@ public class PhoneService extends Service {
         }
     }
 
+    /** Removes OUR group only: another app's Wi-Fi Direct network (LinkMeter's) is never turned off by this app. */
+    @SuppressWarnings("MissingPermission")
     private void removeGroup() {
         groupUp = false;
-        if (p2p == null || channel == null) {
+        final WifiP2pManager m = p2p;
+        final WifiP2pManager.Channel ch = channel;
+        if (m == null || ch == null) {
             return;
         }
         try {
-            p2p.removeGroup(channel, null);
+            m.requestGroupInfo(ch, g -> {
+                if (g != null && ours(g.getNetworkName())) {
+                    try {
+                        m.removeGroup(ch, null);
+                    } catch (RuntimeException ignored) {
+                        // gone
+                    }
+                }
+            });
         } catch (RuntimeException ignored) {
             // no group
         }
     }
 
     private void removeGroupNow() {
-        groupUp = false;
-        try {
-            if (p2p != null && channel != null) {
-                p2p.removeGroup(channel, null);
-            }
-        } catch (RuntimeException ignored) {
-            // no group
-        }
+        removeGroup();
     }
 
     /** Wi-Fi switched on: make the group. Our group went away: make it again (a few times). */
@@ -442,7 +472,17 @@ public class PhoneService extends Service {
                     return;
                 }
                 WifiP2pGroup g = i.getParcelableExtra(WifiP2pManager.EXTRA_WIFI_P2P_GROUP);
-                boolean ours = g != null && g.isGroupOwner();
+                boolean owner = g != null && g.isGroupOwner();
+                boolean ours = owner && ours(g.getNetworkName());
+                if (!owner && foreign) {
+                    foreign = false; // the other app's network is gone: ours can start now
+                    againTries = 0;
+                    h.postDelayed(PhoneService.this::makeGroup, 1000);
+                    return;
+                }
+                if (owner && !ours) {
+                    return; // another app's network; makeGroup already said so
+                }
                 if (ours) {
                     if (!groupUp) {
                         groupUp = true;

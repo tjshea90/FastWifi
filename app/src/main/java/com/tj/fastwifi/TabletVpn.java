@@ -266,11 +266,11 @@ public class TabletVpn extends VpnService {
                 return null;
             }
             if (answer == FastProto.DENIED) {
-                return "The phone does not take this code. Check the code on the phone's screen.";
+                return "The phone answered but does not take this code. Check the code on the phone's screen (a new code on the phone needs typing again here).";
             }
             return "The phone answered oddly (" + answer + ").";
         } catch (IOException e) {
-            return "Fast Wi-Fi is not on on the phone this tablet's Wi-Fi leads to (" + r.getAddress().getHostAddress() + ").";
+            return "Fast Wi-Fi is not on on the phone this tablet's Wi-Fi leads to, or LinkMeter's Fast Wi-Fi network is on there instead (" + r.getAddress().getHostAddress() + ").";
         }
     }
 

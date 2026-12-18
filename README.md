@@ -23,6 +23,8 @@ Other mode (untick "Phone's own network"): turn the hotspot on as usual; the tab
    waits and uses its Wi-Fi as normal.
 
 ## Limits
+- Beside LinkMeter: Fast Wi-Fi uses its own port (8797) and code, so the two never answer each other. But a phone has only one
+  Wi-Fi Direct network and a tablet only one VPN, so turn LinkMeter's Fast Wi-Fi off on both devices while using this app.
 - Own-network mode needs the phone's Wi-Fi on and its hotspot off (Android cannot run Wi-Fi Direct beside the hotspot on most phones).
 - On phones below Android 13, Android may also need Location turned on for Wi-Fi Direct.
 - Some phones have no Wi-Fi Direct or refuse a 2.4 GHz group; then use the hotspot mode.
