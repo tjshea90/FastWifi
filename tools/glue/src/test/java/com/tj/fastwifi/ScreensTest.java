@@ -257,11 +257,14 @@ public class ScreensTest {
         answer(AlertDialog.BUTTON_POSITIVE);
         assertTrue(screen(), screen().contains("Home\nEdit\nWork\n"));
         assertEquals("the code stays", OLD_A, Prefs.phones(app).get(0).code);
+        Prefs.setFirstPhone(app, NEW_B);
+        Prefs.setLastPhone(app, NEW_B);
         press("Edit Work");
         answer(AlertDialog.BUTTON_NEUTRAL);
         shot(dialog().getWindow().getDecorView(), "tablet-7-remove");
         answer(AlertDialog.BUTTON_POSITIVE);
         assertFalse(screen(), screen().contains("Work"));
+        assertFalse("its code is kept nowhere", prefs().getAll().toString().contains(NEW_B));
         assertFalse(PretendWifi.all(), PretendWifi.all().contains(NEW_B));
         press("Edit Home");
         answer(AlertDialog.BUTTON_NEUTRAL);

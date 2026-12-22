@@ -11,23 +11,26 @@ Package com.tj.fastwifi. One APK, choose Phone or Tablet on first start.
 - v1.0.1 built and released by GitHub Actions (76 KB APK, engine test passed on the runner too).
 - v1.0.3: own port 8797 and key label (LinkMeter uses 8767; Tj saw "port busy" and a refused code with LinkMeter on). Never removes another app's Wi-Fi Direct group.
 
-## In progress: 1.1 (branch `claude/battery-and-phones` from main 17fdd7a)
-Tj, 2026-12-22: "Fix the fast WiFi app battery drain, and add to fast WiFi a way to save multiple phones so I can use different phone hotspots at
-different times without resetting."
-- [x] Battery: `SelectorRest`, `FastRelayCore`, `TunStack` taken from LinkMeter v0.2.350 (only the package line changed). `tools/test.sh` shows it:
-  1.0.3 fails 8 of 32 quiet checks (99 % of a core), now 0 fail.
-- [x] Several saved phones on the tablet (design below): `Phones`, `Prefs`, `TabletNet`, `TabletVpn`, `MainActivity`, `BootReceiver`.
-- [x] Phone: "Make a new code" made the network again and again without end (1.0.3 too; 14 to 21 times in 30 s on emulators). Now once.
-- [x] Independent review of the whole diff (2026-12-22). Fixed from it: a second new code while the first network was still being made was lost;
-  "Turn off" or the hotspot chosen at that moment left the network on the air; the waiting text says when to switch the tablet's Wi-Fi off and on.
-  Tests for it: `tools/glue/.../PressedTwiceTest` (Android's real answers: "yes" at once, the network a moment later, BUSY meanwhile).
-- [ ] Emulators green (`emu.yml`), then merge to main without [no-release] in the merge message (CI releases 1.1.x), check the release, close this list.
+## 1.1 (2026-12-22, from branch `claude/battery-and-phones`, released by CI from main)
+- [ ] NOT RELEASED YET: wait for `emu.yml` on the last commit, then merge the branch into main without [no-release] in the merge message.
+Tj: "Fix the fast WiFi app battery drain, and add to fast WiFi a way to save multiple phones so I can use different phone hotspots at different times
+without resetting."
+- Battery: `SelectorRest`, `FastRelayCore`, `TunStack` taken from LinkMeter (the same in its v0.2.350 and v0.2.351; only the package line changed).
+  One dead connection kept the relay's thread at 70 to 100 % of a core in 1.0.3, now 0 %. To update the engine again: copy those files plus Ip4, SocketPool,
+  KnownServers, WakeTail, ErrorBudget and change the package line; `FastProto` stays this app's own (port 8797, key label).
+- Several saved phones on the tablet: `Phones`, `Prefs`, `TabletNet`, `TabletVpn`, `MainActivity`, `BootReceiver`.
+- Phone: "Make a new code" made the network again and again without end (11 to 21 times in 30 s), now once. "Turn off", the hotspot or a second new code
+  while Android is still making the network no longer leaves a wrong network on the air.
+- Independent review of the whole diff; its findings are fixed. Left as they are: Android 11 to 13 forget over a restart which phone comes first (not this
+  tablet), and Android 10 leaves a network without internet of its own out for ten minutes after it was joined (the waiting text says to switch Wi-Fi off and on).
+- Tests: `tools/test.sh` (no Android), `tools/glue` (Robolectric), `tools/emu` (Android 10, 16, 17 emulators). A red `tools/test.sh` now stops a release.
+
 Design: a code from 1.0.x has 12 letters and all such phones share one network name (DIRECT-FW-FastWifi). A code made by 1.1 has 15 letters and gives the
 phone a network name of its own (its last two letters), because Android 10 cannot keep two passwords for one name. The tablet keeps a list (name + code),
 suggests every phone's network to Android, and asks the relay at the gateway with each saved code, last used phone first. No change to the relay protocol.
 
 ## Next
-- Tj tests on a phone and the MT8168 tablet; fix what he reports. Nothing was tested on real devices by Claude (no device access).
+- Tj tries 1.1 on the phones and the MT8168 tablet; fix what Tj reports. Nothing was tested on real devices by Claude (no device access).
 
 ## How to resume
 - Read this file, then `git log --oneline`. Build happens on GitHub Actions (.github/workflows/build.yml); local Gradle cannot reach dl.google.com from the cloud container.

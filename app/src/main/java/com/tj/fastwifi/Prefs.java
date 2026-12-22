@@ -75,6 +75,17 @@ final class Prefs {
         p(c).edit().putString("phones", Phones.format(all)).remove("tabletCode").apply();
     }
 
+    /** A phone taken off the list: its code is kept nowhere. */
+    static void removePhone(Context c, String code) {
+        setPhones(c, Phones.without(phones(c), code));
+        if (code.equals(firstPhone(c))) {
+            setFirstPhone(c, "");
+        }
+        if (code.equals(lastPhone(c))) {
+            setLastPhone(c, "");
+        }
+    }
+
     /** The code of the phone the user wants first when several are on ("" = none chosen). */
     static String firstPhone(Context c) {
         return p(c).getString("firstPhone", "");

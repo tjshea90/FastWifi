@@ -346,7 +346,7 @@ public class MainActivity extends Activity {
                 .setTitle("Remove " + p.name + "?")
                 .setMessage("To use it again you type its code again.")
                 .setPositiveButton("Remove", (d, w) -> {
-                    Prefs.setPhones(this, Phones.without(Prefs.phones(this), p.code));
+                    Prefs.removePhone(this, p.code);
                     phonesChanged();
                 })
                 .setNegativeButton("Cancel", null)
