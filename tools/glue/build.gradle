@@ -1,0 +1,40 @@
+// NOT part of the app. The app's own sources (../../app/src/main/java) with Robolectric, a pretend Android on a computer: the screens, the
+// phone's Wi-Fi Direct network, the saved phones and what Android is told about them. Run: ./gradlew -p tools/glue test (needs Google's Maven,
+// which GitHub Actions can reach and Claude's cloud container cannot). The app itself has no library.
+plugins {
+    id 'java'
+}
+repositories {
+    // Maven Central's own address answers shared cloud machines with "429 too many requests"; Google's copy of it does not.
+    maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+    google() // androidx.test.monitor, which Robolectric needs
+    mavenCentral()
+}
+// java.time and friends come from the computer's Java; android.* from Robolectric's Android 14 (what the app compiles against)
+dependencies {
+    compileOnly 'org.robolectric:android-all:14-robolectric-10818077'
+    testCompileOnly 'org.robolectric:android-all:14-robolectric-10818077'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}
+sourceSets {
+    main {
+        java.srcDirs = [System.getProperty('app', '../../app') + '/src/main/java', 'src/main/java'] // -Dapp=DIR: another version's sources
+    }
+}
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-proc:none', '-nowarn']
+}
+test {
+    systemProperty 'robolectric.graphicsMode', 'NATIVE'
+    systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2/'
+    systemProperty 'shots', System.getProperty('shots', "${projectDir}/out")
+    maxHeapSize = '2g'
+    testLogging {
+        events 'passed', 'failed', 'skipped'
+        showStandardStreams = true
+        exceptionFormat = 'full'
+    }
+    outputs.upToDateWhen { false }
+}

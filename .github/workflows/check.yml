@@ -1,0 +1,50 @@
+name: check
+
+# Work branches: every test and the signed APK, no release (build.yml releases main).
+on:
+  push:
+    branches: ['claude/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Tests without Android
+        run: sudo -E env "PATH=$PATH" bash tools/test.sh
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Tests with a pretend Android
+        run: ./gradlew --no-daemon -p tools/glue test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: tools/glue/out
+          if-no-files-found: ignore
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew --no-daemon assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FastWifi-check
+          path: app/build/outputs/apk/release/app-release.apk
