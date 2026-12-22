@@ -11,6 +11,17 @@ Package com.tj.fastwifi. One APK, choose Phone or Tablet on first start.
 - v1.0.1 built and released by GitHub Actions (76 KB APK, engine test passed on the runner too).
 - v1.0.3: own port 8797 and key label (LinkMeter uses 8767; Tj saw "port busy" and a refused code with LinkMeter on). Never removes another app's Wi-Fi Direct group.
 
+## In progress: 1.1 (branch `claude/battery-and-phones` from main 17fdd7a)
+Tj, 2026-12-22: "Fix the fast WiFi app battery drain, and add to fast WiFi a way to save multiple phones so I can use different phone hotspots at
+different times without resetting."
+- [x] Battery: `SelectorRest`, `FastRelayCore`, `TunStack` taken from LinkMeter v0.2.350 (only the package line changed). `tools/test.sh` shows it:
+  1.0.3 fails 8 of 32 quiet checks (99 % of a core), now 0 fail.
+- [ ] Several saved phones on the tablet (design below).
+- [ ] Review of the whole diff, emulator run, version 1.1 in gradle.properties, merge to main (CI releases).
+Design: a code from 1.0.x has 12 letters and all such phones share one network name (DIRECT-FW-FastWifi). A code made by 1.1 has 15 letters and gives the
+phone a network name of its own (its last two letters), because Android 10 cannot keep two passwords for one name. The tablet keeps a list (name + code),
+suggests every phone's network to Android, and asks the relay at the gateway with each saved code, last used phone first. No change to the relay protocol.
+
 ## Next
 - Tj tests on a phone and the MT8168 tablet; fix what he reports. Nothing was tested on real devices by Claude (no device access).
 
