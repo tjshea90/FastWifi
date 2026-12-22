@@ -145,8 +145,7 @@ public class MainActivity extends Activity {
         code.setTextIsSelectable(true);
         text("Type it once on the tablet, under Add a phone. It is also the password of this phone's own network, " + Phones.netName(mine) + ".");
         if (!Phones.isNew(mine)) {
-            text("This code is from version 1.0 and goes on working. Is this one of several phones for the same tablet? Then press Make a new code"
-                    + " here and type that on the tablet: it gives this phone a network name of its own, so the tablet can tell the phones apart.");
+            text("This code is from version 1.0 and goes on working: a tablet that has it needs nothing new.");
         }
         button("Make a new code", v -> {
             Prefs.newCode(this);
@@ -218,8 +217,8 @@ public class MainActivity extends Activity {
         }
         button("Add a phone", v -> phoneDialog(null, false));
         if (phones.size() > 1) {
-            text("The tablet joins whichever of these phones is on, by itself. If more than one is on, the one marked \u2713 comes first: tap a phone"
-                    + " to mark it.");
+            text("Use one phone at a time: the tablet joins the one that has Fast Wi-Fi on, by itself. If two have it on, the one marked \u2713 comes"
+                    + " first (tap a phone to mark it), but Android may move to the other one after a while.");
         }
         List<Phones.Phone> same = Phones.sameNet(phones);
         if (!same.isEmpty()) {

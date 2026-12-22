@@ -16,8 +16,12 @@ Tj, 2026-12-22: "Fix the fast WiFi app battery drain, and add to fast WiFi a way
 different times without resetting."
 - [x] Battery: `SelectorRest`, `FastRelayCore`, `TunStack` taken from LinkMeter v0.2.350 (only the package line changed). `tools/test.sh` shows it:
   1.0.3 fails 8 of 32 quiet checks (99 % of a core), now 0 fail.
-- [ ] Several saved phones on the tablet (design below).
-- [ ] Review of the whole diff, emulator run, version 1.1 in gradle.properties, merge to main (CI releases).
+- [x] Several saved phones on the tablet (design below): `Phones`, `Prefs`, `TabletNet`, `TabletVpn`, `MainActivity`, `BootReceiver`.
+- [x] Phone: "Make a new code" made the network again and again without end (1.0.3 too; 14 to 21 times in 30 s on emulators). Now once.
+- [x] Independent review of the whole diff (2026-12-22). Fixed from it: a second new code while the first network was still being made was lost;
+  "Turn off" or the hotspot chosen at that moment left the network on the air; the waiting text says when to switch the tablet's Wi-Fi off and on.
+  Tests for it: `tools/glue/.../PressedTwiceTest` (Android's real answers: "yes" at once, the network a moment later, BUSY meanwhile).
+- [ ] Emulators green (`emu.yml`), then merge to main without [no-release] in the merge message (CI releases 1.1.x), check the release, close this list.
 Design: a code from 1.0.x has 12 letters and all such phones share one network name (DIRECT-FW-FastWifi). A code made by 1.1 has 15 letters and gives the
 phone a network name of its own (its last two letters), because Android 10 cannot keep two passwords for one name. The tablet keeps a list (name + code),
 suggests every phone's network to Android, and asks the relay at the gateway with each saved code, last used phone first. No change to the relay protocol.

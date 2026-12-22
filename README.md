@@ -26,8 +26,8 @@ Other mode (untick "Phone's own network"): turn the hotspot on as usual; the tab
 ## Several phones (since 1.1)
 - **Add a phone** on the tablet, once per phone: its code, and a name. It stays saved until you remove it (**Edit**, **Remove**).
 - **Change phones:** turn Fast Wi-Fi off on one phone and on on the other. The tablet joins whichever saved phone is on and the screen says which
-  one is in use. If two are on at once, the one marked with a tick comes first; tap a phone to mark it. The tablet may stay on the other one while
-  it is busy: turn Fast Wi-Fi off there.
+  one is in use. Use one phone at a time: if two have Fast Wi-Fi on, the one marked with a tick comes first (tap a phone to mark it), but Android may
+  stay on the other one or move to it after a while.
 - **Hotspot instead of the phones' own networks:** join each phone's hotspot once in the tablet's Wi-Fi settings. The app finds out which saved
   phone it is.
 - **Phones that had version 1.0** keep their 12-letter code and go on working. Those codes all use the same network name, `DIRECT-FW-FastWifi`, and

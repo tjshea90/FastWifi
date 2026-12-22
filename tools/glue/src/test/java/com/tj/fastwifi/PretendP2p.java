@@ -14,19 +14,28 @@ import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.util.ReflectionHelpers;
 
-/** A phone's Wi-Fi Direct as Android runs it: one group at a time, and a broadcast whenever it comes or goes. */
+/**
+ * A phone's Wi-Fi Direct as Android runs it: one group at a time, a broadcast whenever it comes or goes. "Yes, I am making it" is answered at once, the
+ * group is there a moment later, and until then (and while one is being taken away) every other wish is answered with BUSY (WifiP2pServiceImpl:
+ * GroupNegotiationState and OngoingGroupRemovalState leave CREATE_GROUP and REMOVE_GROUP to DefaultState).
+ */
 @Implements(WifiP2pManager.class)
 public class PretendP2p {
+    static long makingMs = 700;
+    static long goingMs = 200;
+    /** How long the phone takes to answer a question. */
+    static long answerMs = 5;
     static Looper looper;
     static WifiP2pGroup group;
     static String pass = "";
-    /** Every network that was made: "name password". */
+    static boolean between;
     static final List<String> made = new ArrayList<>();
 
     static void forget() {
         looper = null;
         group = null;
         pass = "";
+        between = false;
         made.clear();
     }
 
@@ -36,52 +45,70 @@ public class PretendP2p {
         return ReflectionHelpers.newInstance(WifiP2pManager.Channel.class);
     }
 
+    private static Handler android() {
+        return new Handler(Looper.getMainLooper());
+    }
+
     @Implementation
     protected void requestGroupInfo(WifiP2pManager.Channel c, WifiP2pManager.GroupInfoListener l) {
         final WifiP2pGroup g = group;
-        new Handler(looper).post(() -> l.onGroupInfoAvailable(g));
+        Looper to = looper;
+        android().postDelayed(() -> {
+            if (to != null && to.getThread().isAlive()) {
+                new Handler(to).post(() -> l.onGroupInfoAvailable(g));
+            }
+        }, answerMs);
     }
 
     @Implementation
     protected void createGroup(WifiP2pManager.Channel c, WifiP2pConfig cfg, WifiP2pManager.ActionListener l) {
-        if (group != null) {
+        if (group != null || between) {
             new Handler(looper).post(() -> l.onFailure(WifiP2pManager.BUSY));
             return;
         }
         String name = ReflectionHelpers.getField(cfg, "networkName");
-        pass = ReflectionHelpers.getField(cfg, "passphrase");
-        made.add(name + " " + pass);
-        put(name);
+        String p = ReflectionHelpers.getField(cfg, "passphrase");
+        between = true;
         new Handler(looper).post(l::onSuccess);
-        tell();
+        android().postDelayed(() -> {
+            between = false;
+            pass = p;
+            made.add(name + " " + p);
+            put(name);
+            tell();
+        }, makingMs);
     }
 
     @Implementation
     protected void removeGroup(WifiP2pManager.Channel c, WifiP2pManager.ActionListener l) {
-        boolean was = group != null;
-        group = null;
+        boolean can = group != null && !between;
         if (l != null) {
             new Handler(looper).post(() -> {
-                if (was) {
+                if (can) {
                     l.onSuccess();
                 } else {
                     l.onFailure(WifiP2pManager.BUSY);
                 }
             });
         }
-        if (was) {
-            tell();
+        if (can) {
+            between = true;
+            android().postDelayed(() -> {
+                between = false;
+                group = null;
+                pass = "";
+                tell();
+            }, goingMs);
         }
     }
 
     static void put(String name) {
         WifiP2pGroup g = new WifiP2pGroup();
-        ReflectionHelpers.setField(g, "mNetworkName", name); // (Robolectric's own setters mix these up)
+        ReflectionHelpers.setField(g, "mNetworkName", name);
         ReflectionHelpers.setField(g, "mIsGroupOwner", true);
         group = g;
     }
 
-    /** The broadcast Android sends when the group comes or goes. */
     static void tell() {
         Intent i = new Intent(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION);
         i.putExtra(WifiP2pManager.EXTRA_WIFI_P2P_GROUP, group);

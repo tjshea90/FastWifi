@@ -234,8 +234,9 @@ public class TabletVpn extends VpnService {
         wifi = n;
         if (n == null) {
             TabletNet.scan(this);
-            down(State.WAITING, all.size() == 1 ? "Turn on Fast Wi-Fi on " + all.get(0).name + " (or its hotspot too, if you use that)."
-                    : "Turn on Fast Wi-Fi on one of the saved phones (or its hotspot too, if you use that).");
+            down(State.WAITING, "Turn on Fast Wi-Fi on " + (all.size() == 1 ? all.get(0).name : "one of the saved phones")
+                    + " (and its hotspot, if you use that). Is it on already? Then switch this tablet's Wi-Fi off and on: Android can wait up to"
+                    + " ten minutes before it goes back to a phone by itself.");
             return; // the network callback calls again when a Wi-Fi comes
         }
         String host = TabletNet.phoneHost(this, n);

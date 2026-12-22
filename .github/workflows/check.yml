@@ -36,6 +36,7 @@ jobs:
       - name: Pictures, small, as text (Claude's container cannot download artifacts)
         if: always()
         run: |
+          sudo apt-get install -y -qq imagemagick > /dev/null 2>&1 || true
           cd tools/glue/out && for f in *.png; do convert "$f" -resize 75% -colors 8 "s-$f" && echo "PNG $f $(base64 -w0 "s-$f")" && rm "s-$f"; done
       - uses: actions/upload-artifact@v4
         if: always()

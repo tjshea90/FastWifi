@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fast Wi-Fi on Android emulators (GitHub Actions, .github/workflows/emu.yml). `emu.py tablet` or `emu.py phone`, with old.apk, new.apk,
+"""Fast Wi-Fi on Android emulators (GitHub Actions, .github/workflows/emu.yml). `emu.py tablet` (`emu.py tablet later`: back to the first phone after
+more than ten minutes, nothing touched; `emu.py tablet both`: 1.0.3 with two phones, to compare) or `emu.py phone`, with old.apk, new.apk,
 classes/ (PretendPhone) and dead.jar (DeadLinks as dex) in the current directory. Pictures and logs go to out/."""
 import os, re, subprocess, sys, time
 
@@ -230,6 +231,7 @@ def fill(i, s):
 def carried(what):
     a = relay()
     got = internet()
+    time.sleep(1.2)  # PretendPhone writes its numbers twice a second
     b = relay()
     yes(got and int(b.get('up', 0)) > int(a.get('up', 0)), '%s: a web page comes through this phone (%s -> %s)' % (what, a.get('down'), b.get('down')))
 
@@ -270,7 +272,7 @@ def tablet():
         print(sh('dumpsys wifi | grep -A40 "WifiConnectivityManager - Log Begin" | tail -40; ps -A | grep hostapd; dumpsys wifi | grep -i -E "ephemeral|DIRECT" | tail -30'))
     carried('1.0.3')
     shot('old')
-    if len(sys.argv) > 2:
+    if 'both' in sys.argv:
         print('--- 1.0.3 and a second phone: its code typed over the first one')
         go_to(C)
         open_app()
@@ -320,22 +322,29 @@ def tablet():
     shot('two')
     carried('after adding a phone')
     print(suggested()[:1500])
-    for i, code in enumerate([B, A, B, A, B]):
+    for i, code in enumerate([B, A, B]):
         name = 'Work' if code == B else 'Phone 1'
+        if i == 1 and 'later' in sys.argv:
+            print('     eleven minutes with ' + name.replace('Phone 1', 'the other phone'))
+            time.sleep(660)
         go_to(code)
-        t0 = time.time()
-        t = wait('goes through ' + name, 150)
-        if yes(t is not None, 'phone changed to %s, nothing touched on the tablet: on after %s s, Wi-Fi %s' % (name, t and round(t), wifi())):
-            carried(name)
-        else:
-            print(sh('dumpsys wifi | grep -i -E "Ignoring|suggestion candidate|Temporarily|DIRECT" | tail -40'))
+        if i == 1 and 'later' not in sys.argv:  # Android 10: a network without internet of its own is left out for ten minutes
+            t = wait('switch this tablet\'s Wi-Fi off and on', 30)
+            yes(t is not None, 'back within ten minutes: the screen says what to do')
+            shot('back-soon')
             sh('svc wifi disable')
             time.sleep(4)
             sh('svc wifi enable')
-            t = wait('goes through ' + name, 100)
-            print("     after the tablet's Wi-Fi was switched off and on: %s" % (t and round(t)))
+        t = wait('goes through ' + name, 150)
+        if yes(t is not None, 'phone changed to %s: on after %s s, Wi-Fi %s' % (name, t and round(t), wifi())):
+            carried(name)
+        else:
+            print(sh('dumpsys wifi | grep -i -E "Ignoring|suggestion candidate|Temporarily|DIRECT" | tail -40'))
         if i == 0:
             shot('work')
+        if i == 1 and 'later' in sys.argv:
+            crashes()
+            return
     time.sleep(20)
     pc, ok = quiet('fast-engine', 15, 3)
     yes(ok, "the tablet's engine rests: %.1f %% of a core" % pc)
@@ -374,6 +383,45 @@ def listening():
 def networks():
     """How often the phone's own network was made (Android's own log of it)."""
     return sh('logcat -d -s FastWifiTest:* wpa_supplicant:*').count('P2P-GROUP-STARTED')
+
+
+def on_air():
+    """The name of the phone's own network as Android has it now ('' = none)."""
+    if '192.168.49.1' not in sh('ip addr'):
+        return ''
+    m = re.search(r'mGroup[: ]*network: (\S+)', sh('dumpsys wifip2p'))
+    return m.group(1) if m else '?'
+
+
+def quick(label, gap):
+    """The same place pressed twice, gap seconds apart."""
+    for t, d, c, b in ui():
+        if t == label:
+            xy = '%d %d' % ((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)
+            sh('input tap %s; sleep %s; input tap %s' % (xy, gap, xy))
+            return
+    yes(False, 'no button ' + label)
+
+
+def hasty():
+    """The user is quicker than Wi-Fi Direct."""
+    print('--- quick presses; on the air now: ' + on_air())
+    sh('input swipe 300 350 300 900 300')
+    for gap in ('0.2', '0.6'):
+        before = re.search(r'name="code">([^<]*)<', prefs()).group(1)
+        quick('Make a new code', gap)
+        time.sleep(25)
+        code = re.search(r'name="code">([^<]*)<', prefs()).group(1)
+        yes(code != before and on_air() == net(code), 'Make a new code twice, %s s apart: the screen shows %s, on the air is %s' % (gap, net(code), on_air()))
+    tap('Turn off')
+    time.sleep(8)
+    yes(on_air() == '' and 'Off.' in words(), 'off: no network is left on the air (%s)' % on_air())
+    quick('Turn on', '0.8')
+    time.sleep(12)
+    s = words()
+    yes('Off.' in s and on_air() == '', 'on and off again at once: nothing is left on (%s)' % on_air())
+    tap('Turn on')
+    yes(wait('is up', 30) is not None and on_air() != '', 'and on again: ' + on_air())
 
 
 def phone_role():
@@ -421,6 +469,8 @@ def phone_role():
             else:
                 first = code
             shot(apk[:3] + '-new-code')
+            if apk == 'new.apk':
+                hasty()
     if os.path.exists('linkmeter.apk'):
         print('--- beside LinkMeter')
         yes(install('linkmeter.apk'), 'LinkMeter installed beside it')
@@ -432,6 +482,8 @@ def phone_role():
             if any(t == label for t, _, _, _ in ui()):
                 tap(label)
                 break
+        time.sleep(2)
+        print('     ' + sh('am start-foreground-service -n com.tj.linkmeter/.SenderService').strip())  # what its own screen does once it is set up
         time.sleep(8)
         shot('linkmeter-2')
         p = listening()

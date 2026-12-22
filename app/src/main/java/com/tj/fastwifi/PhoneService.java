@@ -109,10 +109,11 @@ public class PhoneService extends Service {
             stopping = true;
             h.post(() -> {
                 unwatch();
-                removeGroup();
                 stopRelay();
                 stopForeground(true);
-                stopSelf();
+                offId = startId;
+                offTries = 10;
+                off.run();
             });
             return START_NOT_STICKY;
         }
@@ -128,9 +129,7 @@ public class PhoneService extends Service {
             watch();
             if (Prefs.ownNetwork(this)) {
                 againTries = 0;
-                if (!groupUp || !madeWith.equals(Prefs.code(this))) { // it is up as it should be: do not throw the tablet off it
-                    makeGroup();
-                }
+                again.run(); // only if it is not up as it should be: do not throw the tablet off it
             } else {
                 removeGroup();
                 groupErr = "";
@@ -139,6 +138,25 @@ public class PhoneService extends Service {
         });
         return START_STICKY;
     }
+
+    private int offId;
+    private int offTries;
+    /** Switched off: our network goes too. Android can be busy making it, so it is asked again for five seconds; only then the service ends. */
+    private final Runnable off = new Runnable() {
+        @Override
+        public void run() {
+            h.removeCallbacks(this);
+            if (!stopping) {
+                return; // switched on again
+            }
+            removeGroup();
+            if (offTries-- > 0) {
+                h.postDelayed(this, 500);
+            } else {
+                stopSelf(offId); // does nothing when it is being switched on again this very moment
+            }
+        }
+    };
 
     /** The screen changed the mode or the code: apply it (keys, group). */
     static void refresh(Context c) {
@@ -350,8 +368,7 @@ public class PhoneService extends Service {
             return;
         }
         try {
-            String code = Prefs.code(this);
-            madeWith = code;
+            final String code = Prefs.code(this);
             WifiP2pConfig cfg = new WifiP2pConfig.Builder()
                     .setNetworkName(Phones.netName(code))
                     .setPassphrase(code)
@@ -360,6 +377,7 @@ public class PhoneService extends Service {
             p2p.createGroup(channel, cfg, new WifiP2pManager.ActionListener() {
                 @Override
                 public void onSuccess() {
+                    madeWith = code;
                     h.postDelayed(() -> check(8), 500);
                 }
 
@@ -387,6 +405,13 @@ public class PhoneService extends Service {
         try {
             p2p.requestGroupInfo(channel, g -> {
                 if (g != null && g.isGroupOwner()) {
+                    if (!Prefs.ownNetwork(this)) { // the hotspot was chosen while it was being made
+                        removeGroup();
+                        if (tries > 0) {
+                            h.postDelayed(() -> check(tries - 1), 500); // until it is gone: Android can be busy with it for a moment
+                        }
+                        return;
+                    }
                     groupUp = true;
                     againTries = 0;
                     ourName = g.getNetworkName();
@@ -422,7 +447,7 @@ public class PhoneService extends Service {
     }
 
     private final Runnable again = () -> {
-        if (!groupUp) {
+        if (!groupUp || !madeWith.equals(Prefs.code(this))) {
             makeGroup();
         }
     };

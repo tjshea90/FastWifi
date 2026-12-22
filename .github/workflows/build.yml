@@ -30,8 +30,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Engine test (real TUN device)
-        continue-on-error: true  # a runner without /dev/net/tun must not block the APK
+      - name: Tests (the last part needs /dev/net/tun and is skipped without it)
         run: sudo -E env "PATH=$PATH" bash tools/test.sh
 
       - uses: android-actions/setup-android@v3

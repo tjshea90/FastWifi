@@ -13,7 +13,7 @@ permissions:
 jobs:
   emu:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       ANDROID_AVD_HOME: /home/runner/avd
       GH_TOKEN: ${{ github.token }}
@@ -21,7 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { api: '29', what: tablet, more: both }
+          - { api: '29', what: tablet }
+          - { api: '29', what: tablet, more: later }
           - { api: '36', what: phone }
           - { api: '37', what: phone }
     steps:
@@ -69,7 +70,7 @@ jobs:
         if: failure()
         run: tail -40 emu.log sm.log
       - name: The app
-        timeout-minutes: 14
+        timeout-minutes: 25
         run: cd w && python3 -u ../tools/emu/emu.py ${{ matrix.what }} ${{ matrix.more }}
       - name: Pictures, small, as text (Claude's container cannot download artifacts)
         if: always()
@@ -79,6 +80,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: emu-${{ matrix.api }}
+          name: emu-${{ matrix.api }}${{ matrix.more }}
           path: w/out
           if-no-files-found: ignore
