@@ -3,7 +3,7 @@ package com.tj.fastwifi;
 import android.content.Context;
 import android.content.SharedPreferences;
 import java.security.SecureRandom;
-import java.util.Locale;
+import java.util.List;
 
 /** The few things this app remembers. */
 final class Prefs {
@@ -11,9 +11,6 @@ final class Prefs {
 
     static final String PHONE = "phone";
     static final String TABLET = "tablet";
-
-    /** The phone's own Wi-Fi Direct network. Android wants "DIRECT-" and two characters in front. */
-    static final String NET_NAME = "DIRECT-FW-FastWifi";
 
     private static SharedPreferences p(Context c) {
         return c.getApplicationContext().getSharedPreferences("fastwifi", Context.MODE_PRIVATE);
@@ -50,55 +47,50 @@ final class Prefs {
 
     /**
      * The code: it is the password of the phone's own network AND the secret the relay key comes from ({@link FastProto#key}). Made once,
-     * kept, so the tablet types it once. 12 letters and digits that cannot be mixed up (no 0/o, 1/l/i).
+     * kept, so the tablet types it once. A code made by 1.0 stays as it is (see {@link Phones} for the two kinds).
      */
     static synchronized String code(Context c) {
         String s = p(c).getString("code", "");
         if (s.length() < 8) {
-            String abc = "abcdefghjkmnpqrstuvwxyz23456789";
-            SecureRandom r = new SecureRandom();
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < 12; i++) {
-                sb.append(abc.charAt(r.nextInt(abc.length())));
-            }
-            s = sb.toString();
+            s = Phones.newCode(new SecureRandom(), "");
             p(c).edit().putString("code", s).apply();
         }
         return s;
     }
 
-    /** A new code (the tablet must type the new one). */
-    static void newCode(Context c) {
-        p(c).edit().remove("code").apply();
-        code(c);
-    }
-
-    /** "abcd efgh jkmn": the code in groups of four, for reading off the screen. */
-    static String grouped(String code) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < code.length(); i++) {
-            if (i > 0 && i % 4 == 0) {
-                sb.append(' ');
-            }
-            sb.append(code.charAt(i));
-        }
-        return sb.toString();
-    }
-
-    /** What the user typed, as the code: spaces and dashes out, lower case. */
-    static String clean(String typed) {
-        return typed == null ? "" : typed.replaceAll("[\\s-]", "").toLowerCase(Locale.US);
+    /** A new code (every tablet that has this phone saved needs the new one). It gives the phone's own network a new name too. */
+    static synchronized void newCode(Context c) {
+        p(c).edit().putString("code", Phones.newCode(new SecureRandom(), code(c))).apply();
     }
 
     // ------------------------------------------------------------------------------------------- tablet
 
-    /** The code typed on the tablet ("" until typed). */
-    static String tabletCode(Context c) {
-        return p(c).getString("tabletCode", "");
+    /** The saved phones. A tablet that comes from 1.0 has one code instead ("tabletCode"): it reads as the first saved phone. */
+    static List<Phones.Phone> phones(Context c) {
+        SharedPreferences p = p(c);
+        return p.contains("phones") ? Phones.parse(p.getString("phones", "")) : Phones.fromOld(p.getString("tabletCode", ""));
     }
 
-    static void setTabletCode(Context c, String code) {
-        p(c).edit().putString("tabletCode", code).apply();
+    static void setPhones(Context c, List<Phones.Phone> all) {
+        p(c).edit().putString("phones", Phones.format(all)).remove("tabletCode").apply();
+    }
+
+    /** The code of the phone the user wants first when several are on ("" = none chosen). */
+    static String firstPhone(Context c) {
+        return p(c).getString("firstPhone", "");
+    }
+
+    static void setFirstPhone(Context c, String code) {
+        p(c).edit().putString("firstPhone", code).apply();
+    }
+
+    /** The code of the phone used last ("" = none yet): it is asked for first. */
+    static String lastPhone(Context c) {
+        return p(c).getString("lastPhone", "");
+    }
+
+    static void setLastPhone(Context c, String code) {
+        p(c).edit().putString("lastPhone", code).apply();
     }
 
     /** The user wants Fast Wi-Fi on the tablet (it stays on, waiting for the phone, until switched off). */
@@ -119,12 +111,12 @@ final class Prefs {
         p(c).edit().putBoolean("blockQuic", b).apply();
     }
 
-    /** The network name and code last suggested to Android ("" = none). */
-    static String suggested(Context c) {
-        return p(c).getString("suggested", "");
+    /** The networks Android was given last. */
+    static List<Phones.Net> suggested(Context c) {
+        return Phones.parseNets(p(c).getString("suggested", ""));
     }
 
-    static void setSuggested(Context c, String s) {
-        p(c).edit().putString("suggested", s).apply();
+    static void setSuggested(Context c, List<Phones.Net> nets) {
+        p(c).edit().putString("suggested", Phones.formatNets(nets)).apply();
     }
 }
