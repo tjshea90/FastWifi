@@ -36,7 +36,7 @@ jobs:
       - name: Apps and helpers
         run: |
           sudo iptables -A OUTPUT -d 192.0.2.0/24 -j DROP
-          ./gradlew --no-daemon -q assembleRelease
+          GITHUB_RUN_NUMBER=900 ./gradlew --no-daemon -q assembleRelease
           mkdir -p w/classes && cp app/build/outputs/apk/release/app-release.apk w/new.apk
           gh release download v1.0.3 -p FastWifi-1.0.3.apk -O w/old.apk
           FW=app/src/main/java/com/tj/fastwifi
@@ -71,6 +71,11 @@ jobs:
       - name: The app
         timeout-minutes: 14
         run: cd w && python3 -u ../tools/emu/emu.py ${{ matrix.what }} ${{ matrix.more }}
+      - name: Pictures, small, as text (Claude's container cannot download artifacts)
+        if: always()
+        run: |
+          sudo apt-get install -y -qq pngquant imagemagick > /dev/null 2>&1 || true
+          cd w/out && for f in *.png; do convert "$f" -resize 60% -colors 8 "s-$f" && echo "PNG $f $(base64 -w0 "s-$f")" && rm "s-$f"; done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

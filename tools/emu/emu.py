@@ -177,7 +177,10 @@ def suggested():
 
 
 def internet():
-    return 'HTTP/1.' in sh("printf 'GET / HTTP/1.0\\r\\nHost: example.com\\r\\n\\r\\n' | timeout 15 nc example.com 80 | head -3", 30)
+    s = sh('CLASSPATH=/data/local/tmp/dead.jar app_process /system/bin com.tj.fastwifi.WebPage example.com', 40)
+    if 'HTTP/1.' not in s:
+        print('     web page: ' + s.strip()[-400:])
+    return 'HTTP/1.' in s
 
 
 def look():
@@ -201,7 +204,10 @@ def go_to(code):
     """The user leaves one phone and turns Fast Wi-Fi on on another: its own network, its relay. Nothing is touched on the tablet."""
     phone_off()
     air(None, None)
-    time.sleep(6)
+    for _ in range(20):  # the tablet notices that the network has gone
+        if 'state: CONNECTED' not in sh('dumpsys connectivity | grep -A3 "WIFI\\["').replace('CONNECTED/CONNECTED', 'state: CONNECTED'):
+            break
+        time.sleep(1)
     phone_on(code)
     air(net(code), code)
 
@@ -247,12 +253,16 @@ def tablet():
     # a phone's own network leads nowhere but to the phone
     sh('iptables -I OUTPUT -o wlan0 ! -d 10.0.2.0/24 -j DROP; ip6tables -I OUTPUT -o wlan0 -j DROP')
     yes(install('old.apk'), 'version %s installed' % version())
+    subprocess.run(['adb', 'push', 'dead.jar', '/data/local/tmp/dead.jar'], capture_output=True)
     sh('appops set %s ACTIVATE_VPN allow' % PKG)
     open_app()
     tap('This is the tablet')
     fill(0, A)
     sh('input keyevent 111')
     go_to(A)
+    sh('svc wifi disable')  # Android lets go of the emulator's own network
+    time.sleep(3)
+    sh('svc wifi enable')
     tap('Turn on')
     sh('cmd wifi network-suggestions-set-user-approved %s yes' % PKG)
     t = wait('On:', 150)

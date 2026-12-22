@@ -319,7 +319,7 @@ public class ScreensTest {
         pass(3);
         assertTrue(screen(), screen().contains("Pick " + Phones.netName(NEW_B) + " in Wi-Fi settings once"));
         PretendWifi.disallowed = false;
-        press("Work");
+        press("\u2713 Work");
         assertTrue("asked again", PretendWifi.all().contains(NEW_B));
         assertEquals("", TabletNet.suggestErr);
     }

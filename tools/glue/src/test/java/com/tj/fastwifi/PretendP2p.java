@@ -13,7 +13,6 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.util.ReflectionHelpers;
-import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
 /** A phone's Wi-Fi Direct as Android runs it: one group at a time, and a broadcast whenever it comes or goes. */
 @Implements(WifiP2pManager.class)
@@ -77,8 +76,8 @@ public class PretendP2p {
 
     static void put(String name) {
         WifiP2pGroup g = new WifiP2pGroup();
-        ReflectionHelpers.callInstanceMethod(g, "setNetworkName", ClassParameter.from(String.class, name));
-        ReflectionHelpers.callInstanceMethod(g, "setIsGroupOwner", ClassParameter.from(boolean.class, true));
+        ReflectionHelpers.setField(g, "mNetworkName", name); // (Robolectric's own setters mix these up)
+        ReflectionHelpers.setField(g, "mIsGroupOwner", true);
         group = g;
     }
 
