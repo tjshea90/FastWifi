@@ -2,6 +2,7 @@ package com.tj.fastwifi;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
@@ -30,7 +31,7 @@ import java.util.List;
 
 /**
  * The one screen. First start: "This is the phone" or "This is the tablet". Then the phone screen (on/off, the code, the mode) or the
- * tablet screen (type the code, on/off). Plain views, no libraries: the app stays small for the 2 GB tablet.
+ * tablet screen (on/off, the saved phones). Plain views, no libraries: the app stays small for the 2 GB tablet.
  */
 public class MainActivity extends Activity {
     private static final int ASK_PERMISSIONS = 1;
@@ -42,10 +43,20 @@ public class MainActivity extends Activity {
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
-            showStatus();
+            if (!shown.equals(tabletFacts())) {
+                build(); // another phone is in use now, or the notification switched it off
+            } else {
+                showStatus();
+            }
             ui.postDelayed(this, 2000L);
         }
     };
+    /** What the tablet screen's buttons were built from ("" on the other screens). */
+    private String shown = "";
+
+    private String tabletFacts() {
+        return "tablet".equals(Prefs.role(this)) ? Prefs.tabletOn(this) + " " + TabletVpn.using : "";
+    }
 
     @Override
     protected void onCreate(Bundle b) {
@@ -76,6 +87,7 @@ public class MainActivity extends Activity {
     private void build() {
         root.removeAllViews();
         status = null;
+        shown = tabletFacts();
         String role = Prefs.role(this);
         if ("phone".equals(role)) {
             buildPhone();
@@ -126,11 +138,15 @@ public class MainActivity extends Activity {
         });
 
         heading("Code for the tablet");
-        TextView code = text(Prefs.grouped(Prefs.code(this)));
-        code.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30);
+        String mine = Prefs.code(this);
+        TextView code = text(Phones.grouped(mine));
+        code.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
         code.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         code.setTextIsSelectable(true);
-        text("Type it once on the tablet. It is also the password of the phone's own network, " + Prefs.NET_NAME + ".");
+        text("Type it once on the tablet, under Add a phone. It is also the password of this phone's own network, " + Phones.netName(mine) + ".");
+        if (!Phones.isNew(mine)) {
+            text("This code is from version 1.0 and goes on working: a tablet that has it needs nothing new.");
+        }
         button("Make a new code", v -> {
             Prefs.newCode(this);
             PhoneService.refresh(this);
@@ -176,8 +192,6 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------------------------------- tablet
 
-    private EditText codeBox;
-
     private void buildTablet() {
         title("Fast Wi-Fi: tablet");
         status = text("");
@@ -186,28 +200,38 @@ public class MainActivity extends Activity {
             if (Prefs.tabletOn(this)) {
                 TabletVpn.stop(this);
                 ui.postDelayed(this::build, 300);
+            } else if (Prefs.phones(this).isEmpty()) {
+                phoneDialog(null, true);
             } else {
-                saveCode();
+                TabletNet.suggest(this);
+                TabletNet.scan(this);
                 turnTabletOn();
             }
         });
 
-        heading("Code from the phone");
-        codeBox = new EditText(this);
-        codeBox.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        codeBox.setTypeface(Typeface.MONOSPACE);
-        codeBox.setHint("abcd efgh jkmn");
-        codeBox.setText(Prefs.grouped(Prefs.tabletCode(this)));
-        root.addView(codeBox);
-        button("Save the code", v -> {
-            saveCode();
-            if (Prefs.tabletOn(this)) {
-                TabletVpn.start(this); // looks again with the new code
+        List<Phones.Phone> phones = Prefs.phones(this);
+        String first = Prefs.firstPhone(this);
+        heading("Saved phones");
+        for (Phones.Phone p : phones) {
+            phoneRow(p, phones.size() > 1 && p.code.equals(first));
+        }
+        button("Add a phone", v -> phoneDialog(null, false));
+        if (phones.size() > 1) {
+            text("Use one phone at a time: the tablet joins the one that has Fast Wi-Fi on, by itself. If two have it on, the one marked \u2713 comes"
+                    + " first (tap a phone to mark it), but Android may move to the other one after a while.");
+        }
+        List<Phones.Phone> same = Phones.sameNet(phones);
+        if (!same.isEmpty()) {
+            StringBuilder names = new StringBuilder();
+            for (Phones.Phone p : same) {
+                names.append(names.length() == 0 ? "" : ", ").append(p.name);
             }
-            build();
-        });
-        text("With the phone's own network, the tablet joins " + Prefs.NET_NAME + " by itself once the code is saved (Android may ask once"
-                + " whether to allow the app's suggested network: say yes). With the hotspot, join the phone's hotspot as usual.");
+            text(names + ": their own networks have the same name (their codes are from version 1.0), so the tablet cannot tell them apart and joins only"
+                    + " the marked one. Put version 1.1 on these phones, press Make a new code on all but one of them, and type the new code here"
+                    + " under Edit. This does not matter if you use their hotspots.");
+        }
+        text("A phone's own network: the tablet joins it by itself (Android may ask once whether to allow the app's suggested networks: say yes)."
+                + " A phone's hotspot: join it once in Wi-Fi settings as usual, and this app finds out which phone it is.");
 
         heading("Options");
         CheckBox quic = new CheckBox(this);
@@ -226,18 +250,107 @@ public class MainActivity extends Activity {
         button("Switch this device to phone", v -> switchRole());
     }
 
-    private void saveCode() {
-        if (codeBox == null) {
-            return;
+    /** One saved phone: a tap marks it as the first choice, Edit changes or removes it. */
+    private void phoneRow(Phones.Phone p, boolean first) {
+        LinearLayout row = new LinearLayout(this);
+        Button b = new Button(this);
+        b.setAllCaps(false);
+        b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        b.setText((first ? "\u2713 " : "") + p.name + (p.code.equals(TabletVpn.using) ? " (in use)" : ""));
+        b.setOnClickListener(v -> choose(p));
+        row.addView(b, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        Button edit = new Button(this);
+        edit.setAllCaps(false);
+        edit.setText("Edit");
+        edit.setContentDescription("Edit " + p.name);
+        edit.setOnClickListener(v -> phoneDialog(p, false));
+        row.addView(edit, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        root.addView(row, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void choose(Phones.Phone p) {
+        Prefs.setFirstPhone(this, p.code);
+        phonesChanged();
+    }
+
+    /** The list or the first choice changed: tell Android, look for the networks now, and let the service look again if it is on. */
+    private void phonesChanged() {
+        TabletNet.suggest(this);
+        TabletNet.scan(this);
+        if (Prefs.tabletOn(this)) {
+            TabletVpn.start(this);
         }
-        String c = Prefs.clean(codeBox.getText().toString());
-        if (!c.equals(Prefs.tabletCode(this))) {
-            Prefs.setTabletCode(this, c);
+        build();
+    }
+
+    /** Add a phone (p = null) or change this one. thenOn: the tablet is switched on once it is saved. */
+    private void phoneDialog(Phones.Phone p, boolean thenOn) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(20);
+        box.setPadding(pad, dp(8), pad, 0);
+        EditText code = new EditText(this);
+        code.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        code.setTypeface(Typeface.MONOSPACE);
+        code.setHint("Code on the phone's screen");
+        EditText name = new EditText(this);
+        name.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        name.setHint("Name (" + Phones.freeName(Prefs.phones(this)) + ")");
+        if (p != null) {
+            code.setText(Phones.grouped(p.code));
+            name.setText(p.name);
         }
-        if (c.length() >= 8) {
-            TabletNet.suggest(this, c);
-            TabletNet.scan(this);
+        TextView wrong = new TextView(this);
+        wrong.setPadding(0, dp(4), 0, 0);
+        box.addView(code);
+        box.addView(name);
+        box.addView(wrong);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle(p == null ? "Add a phone" : p.name)
+                .setView(sv)
+                .setPositiveButton("Save", null)
+                .setNegativeButton("Cancel", null);
+        if (p != null) {
+            b.setNeutralButton("Remove", (d, w) -> askRemove(p));
         }
+        AlertDialog d = b.create();
+        d.show();
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> { // set here, so a wrong code does not close the dialog
+            String c = Phones.clean(code.getText().toString());
+            boolean same = p != null && p.code.equals(c); // a code that 1.0 saved is not looked at again for a new name
+            String why = same ? null : Phones.problem(c);
+            if (why != null) {
+                wrong.setText(why);
+                return;
+            }
+            d.dismiss();
+            save(p, name.getText().toString(), c);
+            if (thenOn) {
+                turnTabletOn();
+            }
+        });
+    }
+
+    private void save(Phones.Phone was, String name, String code) {
+        Prefs.setPhones(this, Phones.with(Prefs.phones(this), was == null ? "" : was.code, name, code));
+        if (was == null || was.code.equals(Prefs.firstPhone(this))) {
+            Prefs.setFirstPhone(this, code); // a phone that was just added is the one the user is about to use
+        }
+        phonesChanged();
+    }
+
+    private void askRemove(Phones.Phone p) {
+        new AlertDialog.Builder(this)
+                .setTitle("Remove " + p.name + "?")
+                .setMessage("To use it again you type its code again.")
+                .setPositiveButton("Remove", (d, w) -> {
+                    Prefs.removePhone(this, p.code);
+                    phonesChanged();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void turnTabletOn() {
@@ -300,7 +413,7 @@ public class MainActivity extends Activity {
             s.append("On. Waiting for the tablet on port ").append(FastProto.PORT).append('.');
         }
         if (Prefs.ownNetwork(this)) {
-            s.append("\nOwn network: ").append(PhoneService.groupUp ? Prefs.NET_NAME + " is up."
+            s.append("\nOwn network: ").append(PhoneService.groupUp ? Phones.netName(Prefs.code(this)) + " is up."
                     : PhoneService.groupErr.isEmpty() ? "starting..." : PhoneService.groupErr);
         } else {
             s.append("\nOver the hotspot: turn the phone's hotspot on and let the tablet join it.");
@@ -312,7 +425,7 @@ public class MainActivity extends Activity {
                     .append(k.pairs).append(" open connections.");
         }
         if (k != null && k.denied > 0) {
-            s.append("\nTurned away ").append(k.denied).append(" tries with a wrong code.");
+            s.append("\nTurned away ").append(k.denied).append(" tries with another code (a tablet that looks for its other phones also does this).");
         }
         return s.toString();
     }
@@ -324,7 +437,8 @@ public class MainActivity extends Activity {
         switch (TabletVpn.state) {
             case ON: {
                 TunStack e = TabletVpn.engine;
-                StringBuilder s = new StringBuilder("On: the tablet's internet goes through the phone (" + TabletVpn.phone + ").");
+                StringBuilder s = new StringBuilder("On: the tablet's internet goes through " + TabletVpn.usingName(this) + " ("
+                        + TabletVpn.phone + ").");
                 long mins = (SystemClock.elapsedRealtime() - TabletVpn.onSince) / 60_000L;
                 s.append("\nFor ").append(mins).append(" min.");
                 if (e != null) {
@@ -334,7 +448,7 @@ public class MainActivity extends Activity {
                 return s.toString();
             }
             case WAITING:
-                return "Waiting for the phone. " + TabletVpn.detail;
+                return "Waiting. " + TabletVpn.detail + (TabletNet.suggestErr.isEmpty() ? "" : "\n" + TabletNet.suggestErr);
             case PERMISSION:
                 return TabletVpn.detail;
             default:

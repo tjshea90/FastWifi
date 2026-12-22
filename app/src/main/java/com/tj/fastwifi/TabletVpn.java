@@ -44,10 +44,14 @@ import java.util.concurrent.Executors;
  * Tablet side, from LinkMeter's FastVpn: every app's internet traffic goes into this VPN and {@link TunStack} carries it to the relay in
  * this app on the phone, which opens the real connections itself.
  *
- * The VPN is only up while the relay answers (with the right code) at the gateway of the Wi-Fi the tablet is on. Otherwise it is down
+ * The VPN is only up while the relay of a saved phone answers at the gateway of the Wi-Fi the tablet is on. Otherwise it is down
  * and the service waits: it looks again at every Wi-Fi change, and every 30 s, 1, 2, 4, 5 minutes meanwhile. So the tablet connects BY
- * ITSELF when it sees the phone's network: Android joins the suggested network, this service sees the new Wi-Fi, pings the phone, and the
+ * ITSELF when it sees a phone's network: Android joins the suggested network, this service sees the new Wi-Fi, pings the phone, and the
  * VPN goes up. Private addresses stay outside the VPN.
+ *
+ * Several phones can be saved ({@link Phones}). Which of them the Wi-Fi leads to is found by asking the relay with each saved phone's code,
+ * the one used last first ({@link #attempt}); it says yes to its own code only. Another phone's Wi-Fi is another network to Android, so moving
+ * from one phone to the next is an ordinary Wi-Fi change here.
  *
  * Stays on until the user switches it off ({@link Prefs#tabletOn}): after a restart of the tablet it starts again (BootReceiver).
  */
@@ -66,6 +70,8 @@ public class TabletVpn extends VpnService {
     static volatile String detail = "";
     static volatile TunStack engine;
     static volatile String phone = "";
+    /** The code of the saved phone the VPN goes through now ("" = none). */
+    static volatile String using = "";
     static volatile long onSince;
 
     private HandlerThread worker;
@@ -136,12 +142,19 @@ public class TabletVpn extends VpnService {
             stopSelf();
             return START_NOT_STICKY;
         }
-        foreground("Fast Wi-Fi is starting", "Looking for the phone.");
+        if (state == State.ON) {
+            foregroundOn(); // the saved phones changed while it is on
+        } else {
+            foreground("Fast Wi-Fi is starting", "Looking for the phone.");
+        }
         h.post(() -> {
             wanted = true;
-            TabletNet.suggest(this, Prefs.tabletCode(this));
+            TabletNet.suggest(this);
             watch();
             retryMs = RETRY_MS;
+            if (engine != null && Phones.byCode(Prefs.phones(this), using) == null) {
+                tearDown(); // the phone in use was removed, or it has a new code
+            }
             attempt();
         });
         return START_STICKY;
@@ -212,16 +225,18 @@ public class TabletVpn extends VpnService {
             down(State.PERMISSION, "Android needs your OK for the VPN. Open this app and press Turn on.");
             return;
         }
-        String code = Prefs.tabletCode(this);
-        if (code.length() < 8) {
-            down(State.WAITING, "Type the code from the phone first.");
+        List<Phones.Phone> all = Prefs.phones(this);
+        if (all.isEmpty()) {
+            down(State.WAITING, "Add a phone first: open this app on the tablet and press Add a phone.");
             return;
         }
         Network n = TabletNet.wifi(this);
         wifi = n;
         if (n == null) {
             TabletNet.scan(this);
-            down(State.WAITING, "Waiting for the phone's network (" + Prefs.NET_NAME + ") or its hotspot.");
+            down(State.WAITING, "Turn on Fast Wi-Fi on " + (all.size() == 1 ? all.get(0).name : "one of the saved phones")
+                    + " (and its hotspot, if you use that). Is it on already? Then switch this tablet's Wi-Fi off and on: Android can wait up to"
+                    + " ten minutes before it goes back to a phone by itself.");
             return; // the network callback calls again when a Wi-Fi comes
         }
         String host = TabletNet.phoneHost(this, n);
@@ -230,21 +245,42 @@ public class TabletVpn extends VpnService {
             return;
         }
         InetSocketAddress r = new InetSocketAddress(host, FastProto.PORT);
-        String trouble = probe(n, r, code);
-        if (!wanted) {
-            return;
+        Phones.Phone p = null;
+        int answer = NO_ANSWER;
+        for (Phones.Phone q : Phones.order(all, Prefs.lastPhone(this), Prefs.firstPhone(this))) {
+            answer = probe(n, r, q.code);
+            if (!wanted) {
+                return;
+            }
+            if (answer != FastProto.DENIED) { // only "I do not know this code" is a reason to try the next phone's
+                p = answer == FastProto.OK ? q : null;
+                break;
+            }
         }
-        if (trouble != null) {
-            waitAgain(trouble);
+        if (p == null) {
+            waitAgain(trouble(answer, all, host));
             return;
         }
         try {
-            up(n, r, code);
+            up(n, r, p);
             retryMs = RETRY_MS;
         } catch (IOException | RuntimeException ex) {
             tearDown();
             waitAgain("The VPN could not be set up: " + ex.getMessage());
         }
+    }
+
+    private static String trouble(int answer, List<Phones.Phone> all, String host) {
+        if (answer == NO_ANSWER) {
+            return "Fast Wi-Fi is not on on the phone this tablet's Wi-Fi leads to, or LinkMeter's Fast Wi-Fi network is on there instead ("
+                    + host + ").";
+        }
+        if (answer != FastProto.DENIED) {
+            return "The phone answered oddly (" + answer + ").";
+        }
+        return all.size() == 1 ? "A phone answered, but not with " + all.get(0).name + "'s code. If it is another phone, press Add a phone. If it is "
+                + all.get(0).name + ", it has a new code: press Edit and type that."
+                : "A phone answered, but it is none of the saved ones, or it has a new code. Press Add a phone, or Edit at its name.";
     }
 
     private void waitAgain(String why) {
@@ -254,27 +290,22 @@ public class TabletVpn extends VpnService {
         retryMs = Math.min(5 * 60_000L, retryMs * 2);
     }
 
-    /** Does the relay answer at r, and does it take this code? null if both, else why not. */
-    private String probe(Network n, InetSocketAddress r, String code) {
+    private static final int NO_ANSWER = -1;
+
+    /** What the relay at r says to this code: {@link FastProto#OK}, {@link FastProto#DENIED} (another phone's code), or {@link #NO_ANSWER}. */
+    private int probe(Network n, InetSocketAddress r, String code) {
         try (Socket s = new Socket()) {
             n.bindSocket(s);
             s.connect(r, 3000);
             s.setSoTimeout(3000);
             s.getOutputStream().write(FastProto.ping(FastProto.key(code)));
-            int answer = s.getInputStream().read();
-            if (answer == FastProto.OK) {
-                return null;
-            }
-            if (answer == FastProto.DENIED) {
-                return "The phone answered but does not take this code. Check the code on the phone's screen (a new code on the phone needs typing again here).";
-            }
-            return "The phone answered oddly (" + answer + ").";
+            return s.getInputStream().read(); // -1 when it hangs up without a word
         } catch (IOException e) {
-            return "Fast Wi-Fi is not on on the phone this tablet's Wi-Fi leads to, or LinkMeter's Fast Wi-Fi network is on there instead (" + r.getAddress().getHostAddress() + ").";
+            return NO_ANSWER;
         }
     }
 
-    private void up(Network n, InetSocketAddress r, String code) throws IOException {
+    private void up(Network n, InetSocketAddress r, Phones.Phone p) throws IOException {
         if (engine != null || pfd != null) {
             tearDown();
         }
@@ -302,7 +333,7 @@ public class TabletVpn extends VpnService {
         } catch (ErrnoException e) {
             throw new IOException(e.getMessage());
         }
-        TunStack e = new TunStack(tun, link, eventsFor(++engineGen), FastProto.key(code));
+        TunStack e = new TunStack(tun, link, eventsFor(++engineGen), FastProto.key(p.code));
         e.blockQuic(Prefs.blockQuic(this));
         e.early(true);
         e.onThreadStart(() -> android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_FOREGROUND));
@@ -310,11 +341,25 @@ public class TabletVpn extends VpnService {
         e.start();
         startPool();
         phone = r.getAddress().getHostAddress();
+        using = p.code;
+        if (!p.code.equals(Prefs.lastPhone(this))) {
+            Prefs.setLastPhone(this, p.code);
+        }
         onSince = SystemClock.elapsedRealtime();
         state = State.ON;
         detail = "";
         watchScreen();
-        foreground("Fast Wi-Fi is on", "The tablet's internet goes through the phone (" + phone + ").");
+        foregroundOn();
+    }
+
+    private void foregroundOn() {
+        foreground("Fast Wi-Fi is on", "The tablet's internet goes through " + usingName(this) + ".");
+    }
+
+    /** The name of the phone in use, as the user calls it now. */
+    static String usingName(Context c) {
+        Phones.Phone p = Phones.byCode(Prefs.phones(c), using);
+        return p == null ? "the phone" : p.name;
     }
 
     private void down(State s, String why) {
@@ -360,6 +405,7 @@ public class TabletVpn extends VpnService {
             }
         }
         relay = null;
+        using = "";
     }
 
     // ------------------------------------------------------------------------------------------- the Wi-Fi radio

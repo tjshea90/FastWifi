@@ -38,7 +38,7 @@ import java.util.List;
  * 1. The relay ({@link FastRelayCore}, port 8797): the tablet's connections are opened by THIS app, so they are the phone's own traffic,
  *    not tethered traffic. Only a tablet that knows the code gets in ({@link FastProto#key} of {@link Prefs#code}), and only from a private
  *    address on the phone's Wi-Fi side. DNS goes to the phone's own resolver. A partial wake lock is held only while traffic flows.
- * 2. In "own network" mode, a Wi-Fi Direct group {@link Prefs#NET_NAME} on 2.4 GHz with the code as its password (the hotspot stays off),
+ * 2. In "own network" mode, a Wi-Fi Direct group ({@link Phones#netName}) on 2.4 GHz with the code as its password (the hotspot stays off),
  *    which the tablet joins like any Wi-Fi network. Android serves it "local only", so the tablet's internet can only go through the relay.
  *
  * No root, no Shizuku: everything here is an ordinary app API. What a generic phone cannot do for an app (switch its Wi-Fi on, switch
@@ -109,10 +109,11 @@ public class PhoneService extends Service {
             stopping = true;
             h.post(() -> {
                 unwatch();
-                removeGroup();
                 stopRelay();
                 stopForeground(true);
-                stopSelf();
+                offId = startId;
+                offTries = 10;
+                off.run();
             });
             return START_NOT_STICKY;
         }
@@ -128,7 +129,7 @@ public class PhoneService extends Service {
             watch();
             if (Prefs.ownNetwork(this)) {
                 againTries = 0;
-                makeGroup();
+                again.run(); // only if it is not up as it should be: do not throw the tablet off it
             } else {
                 removeGroup();
                 groupErr = "";
@@ -137,6 +138,25 @@ public class PhoneService extends Service {
         });
         return START_STICKY;
     }
+
+    private int offId;
+    private int offTries;
+    /** Switched off: our network goes too. Android can be busy making it, so it is asked again for five seconds; only then the service ends. */
+    private final Runnable off = new Runnable() {
+        @Override
+        public void run() {
+            h.removeCallbacks(this);
+            if (!stopping) {
+                return; // switched on again
+            }
+            removeGroup();
+            if (offTries-- > 0) {
+                h.postDelayed(this, 500);
+            } else {
+                stopSelf(offId); // does nothing when it is being switched on again this very moment
+            }
+        }
+    };
 
     /** The screen changed the mode or the code: apply it (keys, group). */
     static void refresh(Context c) {
@@ -280,6 +300,7 @@ public class PhoneService extends Service {
         if (stopping || !Prefs.ownNetwork(this)) {
             return;
         }
+        h.removeCallbacks(again);
         if (!hasGroupPermission(this)) {
             groupErr = Build.VERSION.SDK_INT >= 33 ? "Allow \"Nearby devices\" for this app (button below)."
                     : "Allow location for this app (button below): Android wants it for Wi-Fi Direct.";
@@ -316,15 +337,18 @@ public class PhoneService extends Service {
         });
     }
 
-    /** Our name, or the name this phone gave our group last time (some phones ignore the name asked for). */
+    /** One of our names (this code's, or an earlier code's), or the name this phone gave our group last time (some phones ignore the name asked for). */
     private boolean ours(String name) {
-        return Prefs.NET_NAME.equals(name) || (name != null && name.equals(ourName));
+        return name != null && (name.startsWith(Phones.OLD_NET) || name.equals(ourName));
     }
 
     private volatile String ourName = "";
+    /** The code the group was made with (its name and password come from it). */
+    private volatile String madeWith = "";
     private volatile boolean foreign;
 
     private void replaceGroup() {
+        groupUp = false; // it goes on purpose: the watcher must not take that for Android ending it, and make it again and again
         p2p.removeGroup(channel, new WifiP2pManager.ActionListener() {
             @Override
             public void onSuccess() {
@@ -344,14 +368,16 @@ public class PhoneService extends Service {
             return;
         }
         try {
+            final String code = Prefs.code(this);
             WifiP2pConfig cfg = new WifiP2pConfig.Builder()
-                    .setNetworkName(Prefs.NET_NAME)
-                    .setPassphrase(Prefs.code(this))
+                    .setNetworkName(Phones.netName(code))
+                    .setPassphrase(code)
                     .setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_2GHZ)
                     .build();
             p2p.createGroup(channel, cfg, new WifiP2pManager.ActionListener() {
                 @Override
                 public void onSuccess() {
+                    madeWith = code;
                     h.postDelayed(() -> check(8), 500);
                 }
 
@@ -379,10 +405,17 @@ public class PhoneService extends Service {
         try {
             p2p.requestGroupInfo(channel, g -> {
                 if (g != null && g.isGroupOwner()) {
+                    if (!Prefs.ownNetwork(this)) { // the hotspot was chosen while it was being made
+                        removeGroup();
+                        if (tries > 0) {
+                            h.postDelayed(() -> check(tries - 1), 500); // until it is gone: Android can be busy with it for a moment
+                        }
+                        return;
+                    }
                     groupUp = true;
                     againTries = 0;
                     ourName = g.getNetworkName();
-                    groupErr = Prefs.NET_NAME.equals(g.getNetworkName()) ? ""
+                    groupErr = Phones.netName(madeWith).equals(g.getNetworkName()) ? ""
                             : "This phone named the network " + g.getNetworkName() + " (pick that one on the tablet).";
                     note();
                 } else if (tries > 0) {
@@ -403,9 +436,21 @@ public class PhoneService extends Service {
     private void retryLater() {
         if (againTries < 5 && !stopping) {
             againTries++;
-            h.postDelayed(this::makeGroup, 3000L * againTries);
+            later(3000L * againTries);
         }
     }
+
+    /** One more try after ms, unless the network is up by then. One is planned at a time. */
+    private void later(long ms) {
+        h.removeCallbacks(again);
+        h.postDelayed(again, ms);
+    }
+
+    private final Runnable again = () -> {
+        if (!groupUp || !madeWith.equals(Prefs.code(this))) {
+            makeGroup();
+        }
+    };
 
     private static String reason(int r) {
         switch (r) {
@@ -463,7 +508,7 @@ public class PhoneService extends Service {
                     int s = i.getIntExtra(WifiManager.EXTRA_WIFI_STATE, WifiManager.WIFI_STATE_UNKNOWN);
                     if (s == WifiManager.WIFI_STATE_ENABLED && !groupUp) {
                         againTries = 0;
-                        h.postDelayed(PhoneService.this::makeGroup, 1500);
+                        later(1500);
                     } else if (s == WifiManager.WIFI_STATE_DISABLED) {
                         groupUp = false;
                         groupErr = "The phone's Wi-Fi is off. Turn it on and the network starts by itself.";
@@ -477,7 +522,7 @@ public class PhoneService extends Service {
                 if (!owner && foreign) {
                     foreign = false; // the other app's network is gone: ours can start now
                     againTries = 0;
-                    h.postDelayed(PhoneService.this::makeGroup, 1000);
+                    later(1000);
                     return;
                 }
                 if (owner && !ours) {
@@ -531,7 +576,7 @@ public class PhoneService extends Service {
         } else if (!Prefs.ownNetwork(this)) {
             line = "Relay on. The tablet uses it over your hotspot.";
         } else if (groupUp) {
-            line = "On. Network " + Prefs.NET_NAME + " is up for the tablet.";
+            line = "On. Network " + Phones.netName(Prefs.code(this)) + " is up for the tablet.";
         } else {
             line = groupErr.isEmpty() ? "Starting the network..." : groupErr;
         }

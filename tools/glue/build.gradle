@@ -1,0 +1,53 @@
+// NOT part of the app. The app's own sources (../../app/src/main/java) with Robolectric, a pretend Android on a computer: the screens, the
+// phone's Wi-Fi Direct network, the saved phones and what Android is told about them. Run: ./gradlew -p tools/glue test (needs Google's Maven,
+// which GitHub Actions can reach and Claude's cloud container cannot). The app itself has no library.
+plugins {
+    id 'java'
+}
+repositories {
+    // Maven Central's own address answers shared cloud machines with "429 too many requests"; Google's copy of it does not.
+    maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+    google() // androidx.test.monitor, which Robolectric needs
+    mavenCentral()
+}
+configurations {
+    aar { transitive = false }
+}
+// Robolectric needs two small Android libraries; a plain Java project cannot open their .aar files by itself
+def aarJars = tasks.register('aarJars', Copy) {
+    from({ configurations.aar.collect { f -> zipTree(f).matching { include 'classes.jar' }.collect { [f, it] } }.collectMany { it }.collect { it[1] } })
+    into layout.buildDirectory.dir('aar')
+    int n = 0
+    rename { "aar${n++}.jar" }
+}
+dependencies {
+    aar 'androidx.test:monitor:1.7.2@aar'
+    aar 'androidx.tracing:tracing:1.0.0@aar'
+    testRuntimeOnly fileTree(layout.buildDirectory.dir('aar')) { builtBy aarJars; include '*.jar' }
+    compileOnly 'org.robolectric:android-all:14-robolectric-10818077'
+    testCompileOnly 'org.robolectric:android-all:14-robolectric-10818077'
+    testRuntimeOnly 'org.robolectric:android-all:14-robolectric-10818077' // JUnit looks at the test classes before Robolectric does
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}
+sourceSets {
+    main {
+        java.srcDirs = [System.getProperty('app', '../../app') + '/src/main/java', 'src/main/java'] // -Dapp=DIR: another version's sources
+    }
+}
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-proc:none', '-nowarn']
+}
+test {
+    systemProperty 'robolectric.graphicsMode', 'NATIVE'
+    systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2/'
+    systemProperty 'shots', System.getProperty('shots', "${projectDir}/out")
+    maxHeapSize = '2g'
+    testLogging {
+        events 'passed', 'failed', 'skipped'
+        showStandardStreams = true
+        exceptionFormat = 'full'
+    }
+    outputs.upToDateWhen { false }
+}

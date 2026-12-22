@@ -177,6 +177,12 @@ public final class FastE2E {
             yes(engine.failed == 0, "no engine event threw (" + engine.failed + " isolated)");
             yes(relay.failed == 0, "no relay event threw (" + relay.failed + " isolated)");
             yes(trouble.isEmpty(), "no relay trouble was reported " + trouble);
+            deadRelay(engine, relay);
+            FastRelayCore again = new FastRelayCore(RELAY, () -> Collections.singletonList(FastProto.key(SECRET)), FastE2E::fakeDns, toLoopback, on -> { });
+            again.loopbackOk = true;
+            again.start();
+            stoppedWhileStarved(engine);
+            again.stop();
             System.out.println("     engine: up " + engine.tcpUp + " down " + engine.tcpDown + " opened " + engine.opened
                     + " refused " + engine.refused + " dropped " + engine.dropped);
         } finally {
@@ -290,6 +296,15 @@ public final class FastE2E {
                 out.write(("BYE " + count + " " + sb.toString().hashCode() + "\n").getBytes(StandardCharsets.US_ASCII));
             } else if (w[0].equals("RESETNOW")) {
                 x.setSoLinger(true, 0); // a reset at once, with nothing sent: the app is waiting in read and sends nothing more
+            } else if (w[0].equals("LEAVE")) {
+                out.write(new byte[1000]); // what a web server does to a kept-open connection: its end, and later a reset
+                x.shutdownOutput();
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException e) {
+                    // at once then
+                }
+                x.setSoLinger(true, 0);
             } else if (w[0].equals("RESET")) {
                 byte[] buf = new byte[100_000];
                 out.write(buf);
@@ -455,6 +470,104 @@ public final class FastE2E {
             yes("HELLO FROM THE SERVER".equals(r.readLine()), "a server that speaks first is heard");
             s.getOutputStream().write("ping\n".getBytes(StandardCharsets.US_ASCII));
             yes("ping".equals(r.readLine()), "and answered after that");
+        }
+    }
+
+    /**
+     * The tablet's engine must sleep while its relay sockets are dead and nothing is wanted from them (Android's selector would wake it for
+     * ever, see SelectorRest): one app that is not reading (a paused video, full buffers), one that has not closed after its server did.
+     * Last of all, because the phone's relay goes away for it.
+     */
+    private static void deadRelay(TunStack engine, FastRelayCore relay) throws Exception {
+        try (Socket paused = connect(BLOB); Socket held = connect(BLOB)) {
+            paused.getOutputStream().write("GET 50000000 5\n".getBytes(StandardCharsets.US_ASCII));
+            held.getOutputStream().write("LEAVE\n".getBytes(StandardCharsets.US_ASCII));
+            int got = 0;
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = held.getInputStream().read(buf)) > 0) {
+                got += n;
+            }
+            yes(got == 1000 && n == -1, "an app reads all its server sent and the end, and keeps its own side open");
+            Thread.sleep(1200);
+            double phone = corePercent("fast-relay");
+            yes(phone < 5, String.format("the server has gone since: the phone's relay sleeps (%.1f %% of a core)", phone));
+            relay.stop();
+            relay.join(3000);
+            Thread.sleep(300);
+            double tablet = corePercent("fast-engine");
+            yes(tablet < 5 && engine.open == 2, String.format("the phone's relay has gone: the tablet's engine sleeps (%.1f %% of a core, %d open)",
+                    tablet, engine.open));
+            boolean ended = false;
+            paused.setSoTimeout(5000);
+            try {
+                byte[] big = new byte[64 * 1024];
+                while (paused.getInputStream().read(big) > 0) {
+                    // what was on its way still arrives
+                }
+            } catch (SocketTimeoutException e) {
+                System.out.println("     (no word in 5 s)");
+            } catch (IOException e) {
+                ended = true;
+            }
+            yes(ended, "the app that reads on hears that its connection was reset");
+        }
+        Thread.sleep(500);
+        yes(engine.open == 0 && engine.failed == 0, "and nothing is left open (" + engine.open + ", " + engine.failed + " isolated)");
+    }
+
+    /** How much of a core the thread of this name uses over a second and a half in which nothing moves (round 65: SelectorRest). */
+    private static double corePercent(String name) throws InterruptedException {
+        java.lang.management.ThreadMXBean mx = java.lang.management.ManagementFactory.getThreadMXBean();
+        long id = -1;
+        for (Thread t : Thread.getAllStackTraces().keySet()) {
+            if (t.getName().equals(name)) {
+                id = t.getId();
+            }
+        }
+        long cpu = mx.getThreadCpuTime(id);
+        long t0 = System.nanoTime();
+        Thread.sleep(1500);
+        return id < 0 || cpu < 0 ? 100 : 100.0 * (mx.getThreadCpuTime(id) - cpu) / (System.nanoTime() - t0);
+    }
+
+    private static java.lang.reflect.Field field(Object o, String name) throws ReflectiveOperationException {
+        java.lang.reflect.Field f = o.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f;
+    }
+
+    /**
+     * The engine is stopped in the very turn in which it takes unused sockets out of its selector, with its whole memory budget used up by apps
+     * that do not read: every connection must still be closed and nothing may be thrown (the review of round 65, R1: the app would have
+     * died). That moment lasts microseconds, so it is made here: two empty turns are pretended, stop()'s own wake-up is the third.
+     */
+    private static void stoppedWhileStarved(TunStack engine) throws Exception {
+        final List<Throwable> thrown = Collections.synchronizedList(new ArrayList<Throwable>());
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> thrown.add(e));
+        List<Socket> apps = new ArrayList<>();
+        try {
+            for (int i = 0; i < 130; i++) {
+                Socket a = new Socket();
+                a.setReceiveBufferSize(4096);
+                a.connect(new InetSocketAddress(NET, BLOB), 5000);
+                a.getOutputStream().write("GET 20000000 5\n".getBytes(StandardCharsets.US_ASCII));
+                apps.add(a);
+            }
+            for (int i = 0; i < 100 && !field(engine, "starved").getBoolean(engine); i++) {
+                Thread.sleep(50);
+            }
+            Thread.sleep(700);
+            yes(field(engine, "starved").getBoolean(engine), "130 apps that do not read use up the engine's memory budget (" + engine.open + " open)");
+            Object rest = field(engine, "rest").get(engine);
+            field(rest, "empty").setInt(rest, SelectorRest.TURNS - 1);
+            engine.stop();
+            engine.join(5000);
+            yes(thrown.isEmpty() && engine.open == 0, "stopped in that moment it closes them all and throws nothing (" + engine.open + " open, " + thrown + ")");
+        } finally {
+            for (Socket a : apps) {
+                a.close();
+            }
         }
     }
 

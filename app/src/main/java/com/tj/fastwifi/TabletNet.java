@@ -9,12 +9,14 @@ import android.net.NetworkCapabilities;
 import android.net.RouteInfo;
 import android.net.wifi.WifiManager;
 import android.net.wifi.WifiNetworkSuggestion;
+import android.os.Build;
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/** Tablet side: which Wi-Fi it is on, where the phone is on it, and the suggestion that lets Android join the phone's network by itself. */
+/** Tablet side: which Wi-Fi it is on, where the phone is on it, and the suggestions that let Android join the phones' networks by itself. */
 final class TabletNet {
     private TabletNet() {}
 
@@ -72,49 +74,71 @@ final class TabletNet {
     }
 
     /**
-     * Suggests the phone's own network to Android (again only when the code changed). Android 10 does not let an app add a network, but
-     * it may suggest one, which Android joins by itself whenever it is in range; the first time it asks "Allow suggested Wi-Fi networks?".
-     * Picking it once in Wi-Fi settings works as well.
+     * Suggests the saved phones' own networks to Android (only what changed since the last time). Android 10 does not let an app add a
+     * network, but it may suggest some, which Android joins by itself whenever one is in range; the first time it asks "Allow suggested Wi-Fi
+     * networks?". Picking a network once in Wi-Fi settings works as well.
      */
-    static boolean suggest(Context c, String code) {
-        if (code.length() < 8) {
-            suggestErr = "";
-            return false;
+    static synchronized void suggest(Context c) {
+        List<Phones.Net> has = Prefs.suggested(c);
+        List<Phones.Net> want = Phones.nets(Prefs.phones(c), Prefs.firstPhone(c));
+        suggestErr = "";
+        if (has.size() == want.size() && has.containsAll(want)) {
+            return;
         }
-        String key = Prefs.NET_NAME + "\n" + code;
-        String done = Prefs.suggested(c);
-        if (key.equals(done)) {
-            return true;
-        }
-        WifiManager wm = (WifiManager) c.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+        final WifiManager wm = (WifiManager) c.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
         if (wm == null) {
-            return false;
+            return;
         }
-        try {
-            if (!done.isEmpty()) {
-                int nl = done.indexOf('\n');
-                wm.removeNetworkSuggestions(list(done.substring(0, nl), done.substring(nl + 1))); // the old code is no use
+        Prefs.setSuggested(c, Phones.sync(has, want, new Phones.Suggest() {
+            @Override
+            public int add(Phones.Net n) {
+                String why;
+                try {
+                    int r = wm.addNetworkSuggestions(list(n));
+                    if (r == WifiManager.STATUS_NETWORK_SUGGESTIONS_SUCCESS) {
+                        return 0;
+                    }
+                    if (r == WifiManager.STATUS_NETWORK_SUGGESTIONS_ERROR_ADD_DUPLICATE) {
+                        return Phones.DUPLICATE;
+                    }
+                    why = "code " + r;
+                } catch (RuntimeException e) {
+                    why = e.getMessage();
+                }
+                suggestErr = "Android does not let this app suggest the phone's network (" + why + "). Pick " + n.ssid + " in Wi-Fi settings once,"
+                        + " with the phone's code as its password.";
+                return 1;
             }
-            int r = wm.addNetworkSuggestions(list(Prefs.NET_NAME, code));
-            boolean ok = r == WifiManager.STATUS_NETWORK_SUGGESTIONS_SUCCESS || r == WifiManager.STATUS_NETWORK_SUGGESTIONS_ERROR_ADD_DUPLICATE;
-            if (ok) {
-                Prefs.setSuggested(c, key);
-                suggestErr = "";
-            } else {
-                suggestErr = "Android did not take the suggested network (code " + r + "). Pick " + Prefs.NET_NAME + " in Wi-Fi settings once.";
+
+            @Override
+            public void remove(Phones.Net n) {
+                try {
+                    wm.removeNetworkSuggestions(list(n));
+                } catch (RuntimeException ignored) {
+                    // Android did not have it
+                }
             }
-            return ok;
-        } catch (RuntimeException e) {
-            suggestErr = "Android did not take the suggested network: " + e.getMessage();
-            return false;
-        }
+        }));
     }
 
-    private static List<WifiNetworkSuggestion> list(String ssid, String pass) {
+    /** The tablet was restarted: Android 10 keeps the suggested networks but forgets which one comes first, so that is told again. */
+    static synchronized void restarted(Context c) {
+        if (Build.VERSION.SDK_INT > 29) {
+            return;
+        }
+        List<Phones.Net> has = new ArrayList<>();
+        for (Phones.Net n : Prefs.suggested(c)) {
+            has.add(new Phones.Net(n.ssid, n.pass, false));
+        }
+        Prefs.setSuggested(c, has);
+    }
+
+    private static List<WifiNetworkSuggestion> list(Phones.Net n) {
         return Collections.singletonList(new WifiNetworkSuggestion.Builder()
-                .setSsid(ssid)
-                .setWpa2Passphrase(pass)
+                .setSsid(n.ssid)
+                .setWpa2Passphrase(n.pass)
                 .setIsAppInteractionRequired(false)
+                .setPriority(n.first ? 1 : 0)
                 .build());
     }
 
