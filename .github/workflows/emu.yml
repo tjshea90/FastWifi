@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { api: '29', what: tablet }
+          - { api: '29', what: tablet, more: both }
           - { api: '36', what: phone }
           - { api: '37', what: phone }
     steps:
@@ -43,7 +43,8 @@ jobs:
           javac -proc:none -nowarn -encoding UTF-8 --release 11 -d w/classes $FW/{Ip4,FastProto,FastRelayCore,WakeTail,ErrorBudget,SelectorRest}.java tools/emu/src/com/tj/fastwifi/*.java
           D8=$(ls "$ANDROID_HOME"/build-tools/*/d8 | sort -V | tail -1); LIB=$(ls "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)
           "$D8" --min-api 29 --lib "$LIB" --output w/dead.jar $(find w/classes -name '*.class')
-          ls -la w
+          gh release download -R tjshea90/LinkMeter -p '*.apk' -D lm && cp "$(ls lm/*.apk | head -1)" w/linkmeter.apk || true
+          ls -la w lm
       - name: Emulator
         timeout-minutes: 14
         run: |
@@ -69,7 +70,7 @@ jobs:
         run: tail -40 emu.log sm.log
       - name: The app
         timeout-minutes: 14
-        run: cd w && python3 ../tools/emu/emu.py look; python3 ../tools/emu/emu.py ${{ matrix.what }}
+        run: cd w && python3 -u ../tools/emu/emu.py ${{ matrix.what }} ${{ matrix.more }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -186,8 +186,256 @@ def look():
              'getprop | grep -i -E "hostapd|wifi"; ls /vendor/bin | tr "\\n" " "; cmd wifi 2>&1 | head -40'), flush=True)
 
 
+
+OLD_NET = 'DIRECT-FW-FastWifi'
+B = 'a4mp343cg26eqsv'  # a code of 1.1: network DIRECT-FW-FastWifi-sv
+C = 'npqrstuvwxyz'  # another phone with a code of 1.0
+ORIG = ''
+
+
+def net(code):
+    return OLD_NET + '-' + code[13:] if len(code) == 15 else OLD_NET
+
+
+def go_to(code):
+    """The user leaves one phone and turns Fast Wi-Fi on on another: its own network, its relay. Nothing is touched on the tablet."""
+    phone_off()
+    air(None, None)
+    time.sleep(6)
+    phone_on(code)
+    air(net(code), code)
+
+
+def boxes():
+    return [b for t, d, c, b in ui() if c == 'android.widget.EditText']
+
+
+def fill(i, s):
+    b = boxes()[i]
+    sh('input tap %d %d' % ((b[0] + b[2]) // 2, (b[1] + b[3]) // 2))
+    time.sleep(0.7)
+    sh('input keyevent 123')
+    for _ in range(2):
+        sh('input keyevent ' + ' '.join(['67'] * 12))
+    sh("input text '%s'" % s)
+    time.sleep(0.5)
+
+
+def carried(what):
+    a = relay()
+    got = internet()
+    b = relay()
+    yes(got and int(b.get('up', 0)) > int(a.get('up', 0)), '%s: a web page comes through this phone (%s -> %s)' % (what, a.get('down'), b.get('down')))
+
+
+def crashes():
+    s = sh('logcat -d -b crash')
+    yes(PKG not in s, 'no crash of the app' + (':\n' + s[-3000:] if PKG in s else ''))
+
+
+def quiet(thread, secs, most):
+    a = cpu(thread)
+    time.sleep(secs)
+    pc = (cpu(thread) - a) / (secs * 10.0)
+    return pc, pc <= most
+
+
+def tablet():
+    global ORIG
+    ORIG = sh('cat ' + HOSTAPD)
+    sh('svc data disable; settings put system screen_off_timeout 1800000; settings put secure show_ime_with_hard_keyboard 0')
+    # a phone's own network leads nowhere but to the phone
+    sh('iptables -I OUTPUT -o wlan0 ! -d 10.0.2.0/24 -j DROP; ip6tables -I OUTPUT -o wlan0 -j DROP')
+    yes(install('old.apk'), 'version %s installed' % version())
+    sh('appops set %s ACTIVATE_VPN allow' % PKG)
+    open_app()
+    tap('This is the tablet')
+    fill(0, A)
+    sh('input keyevent 111')
+    go_to(A)
+    tap('Turn on')
+    sh('cmd wifi network-suggestions-set-user-approved %s yes' % PKG)
+    t = wait('On:', 150)
+    if not yes(t is not None, '1.0.3 with one phone: on after %s s, Wi-Fi %s' % (t and round(t), wifi())):
+        print(sh('dumpsys wifi | grep -A40 "WifiConnectivityManager - Log Begin" | tail -40; ps -A | grep hostapd; dumpsys wifi | grep -i -E "ephemeral|DIRECT" | tail -30'))
+    carried('1.0.3')
+    shot('old')
+    if len(sys.argv) > 2:
+        print('--- 1.0.3 and a second phone: its code typed over the first one')
+        go_to(C)
+        open_app()
+        fill(0, C)
+        sh('input keyevent 111')
+        tap('Save the code')
+        t = wait('On:', 100)
+        print('     1.0.3 gets to the second phone by itself: %s; Wi-Fi %s' % (t, wifi()))
+        sh('svc wifi disable')
+        time.sleep(4)
+        sh('svc wifi enable')
+        t = wait('On:', 100)
+        print("     after the tablet's Wi-Fi was switched off and on: %s; Wi-Fi %s" % (t and round(t), wifi()))
+        go_to(A)
+        fill(0, A)
+        sh('input keyevent 111')
+        tap('Save the code')
+        sh('svc wifi disable')
+        time.sleep(4)
+        sh('svc wifi enable')
+        yes(wait('On:', 120) is not None, '1.0.3 is back on the first phone')
+    before = suggested()
+
+    print('--- the update')
+    sh('input keyevent 3')
+    yes(install('new.apk'), 'version %s installed over it' % version())
+    time.sleep(25)
+    carried('updated, the app not opened')
+    yes(before.count('SSID') == suggested().count('SSID') and OLD_NET in suggested(), 'Android still has the same suggested network')
+    open_app()
+    t = wait('goes through Phone 1', 60)
+    yes(t is not None, 'the paired phone is still paired: %s' % words().split('\n')[1:3])
+    shot('updated')
+
+    print('--- a second phone')
+    tap('Add a phone')
+    fill(0, B[:14] + 'w')
+    tap('Save')
+    yes('mistyped' in words(), 'a mistyped code is refused')
+    shot('mistyped')
+    fill(0, B)
+    fill(1, 'Work')
+    tap('Save')
+    s = words()
+    yes('Work' in s and 'Phone 1' in s, 'both phones are saved')
+    yes('goes through Phone 1' in s, 'the one in use stays in use')
+    shot('two')
+    carried('after adding a phone')
+    print(suggested()[:1500])
+    for i, code in enumerate([B, A, B, A, B]):
+        name = 'Work' if code == B else 'Phone 1'
+        go_to(code)
+        t0 = time.time()
+        t = wait('goes through ' + name, 150)
+        if yes(t is not None, 'phone changed to %s, nothing touched on the tablet: on after %s s, Wi-Fi %s' % (name, t and round(t), wifi())):
+            carried(name)
+        else:
+            print(sh('dumpsys wifi | grep -i -E "Ignoring|suggestion candidate|Temporarily|DIRECT" | tail -40'))
+            sh('svc wifi disable')
+            time.sleep(4)
+            sh('svc wifi enable')
+            t = wait('goes through ' + name, 100)
+            print("     after the tablet's Wi-Fi was switched off and on: %s" % (t and round(t)))
+        if i == 0:
+            shot('work')
+    time.sleep(20)
+    pc, ok = quiet('fast-engine', 15, 3)
+    yes(ok, "the tablet's engine rests: %.1f %% of a core" % pc)
+
+    print('--- a phone that is not saved, on the hotspot of a saved one')
+    phone_on(C)
+    t = wait('none of the saved ones', 120)
+    yes(t is not None, 'the tablet says so')
+    shot('stranger')
+    phone_on(B)
+    tap('\u2713 Work')
+    yes(wait('goes through Work', 60) is not None, 'and goes on when the right phone is there')
+    print('--- removed while in use')
+    tap('Edit Work')
+    shot('edit')
+    tap('Remove')
+    tap('Remove')
+    time.sleep(3)
+    s = words()
+    yes('Work' not in s and 'goes through' not in s, 'the removed phone is not used any more')
+    yes(B not in prefs(), 'and its code is gone')
+    shot('removed')
+    go_to(A)
+    yes(wait('goes through Phone 1', 150) is not None, 'the other phone still works')
+    tap('Turn off')
+    time.sleep(2)
+    yes('Off.' in words(), 'off')
+    crashes()
+
+
+def listening():
+    s = sh('cat /proc/net/tcp /proc/net/tcp6')
+    return [p for p in (8767, 8797) if re.search(r':%04X [0-9A-F]+:0000 0A' % p, s)]
+
+
+def networks():
+    """How often the phone's own network was made (Android's own log of it)."""
+    return sh('logcat -d -s FastWifiTest:* wpa_supplicant:*').count('P2P-GROUP-STARTED')
+
+
+def phone_role():
+    sh('settings put system screen_off_timeout 1800000')
+    for apk in ('old.apk', 'new.apk'):
+        yes(install(apk), 'version %s installed' % version())
+        open_app()
+        if apk == 'old.apk':
+            tap('This is the phone')
+            tap('Turn on')
+        yes(wait('Waiting for the tablet on port', 40) is not None, 'the relay is on')
+        time.sleep(8)
+        s = words()
+        print('     ' + ' | '.join(l for l in s.split('\n') if 'etwork' in l or 'On.' in l)[:700])
+        own = OLD_NET + ' is up' in s
+        code = re.search(r'name="code">([^<]*)<', prefs()).group(1)
+        if apk == 'old.apk':
+            first = code
+        else:
+            yes(code == first, 'the update keeps the code')
+            yes(not own or OLD_NET + ' is up' in s, "and the network's name")
+        shot(apk[:3])
+        subprocess.run(['adb', 'push', 'dead.jar', '/data/local/tmp/dead.jar'], capture_output=True)
+        pc, _ = quiet('fast-relay', 5, 3)
+        print('     idle: %.1f %% of a core' % pc)
+        print('     ' + sh('CLASSPATH=/data/local/tmp/dead.jar app_process /system/bin com.tj.fastwifi.DeadLinks %s 1' % code).strip())
+        pc, ok = quiet('fast-relay', 8, 3)
+        if apk == 'old.apk':
+            yes(not ok, '1.0.3, one tablet connection gone while the phone is connecting: %.0f %% of a core' % pc)
+        else:
+            yes(ok, 'now: %.1f %% of a core' % pc)
+        time.sleep(8)
+        if own:
+            sh('logcat -c')
+            tap('Make a new code')
+            time.sleep(30)
+            print('     the network was made %d times in 30 s after Make a new code' % networks())
+            if apk == 'new.apk':
+                yes(networks() == 1, 'once')
+            s = words()
+            print('     ' + ' | '.join(l for l in s.split('\n') if 'etwork' in l)[:500])
+            code = re.search(r'name="code">([^<]*)<', prefs()).group(1)
+            if apk == 'new.apk':
+                yes(net(code) + ' is up' in s and len(code) == 15, 'its own name now: ' + net(code))
+            else:
+                first = code
+            shot(apk[:3] + '-new-code')
+    if os.path.exists('linkmeter.apk'):
+        print('--- beside LinkMeter')
+        yes(install('linkmeter.apk'), 'LinkMeter installed beside it')
+        sh('am start -W -n com.tj.linkmeter/.MainActivity')
+        time.sleep(4)
+        print('     ' + words().replace('\n', ' | ')[:400])
+        shot('linkmeter')
+        for label in ('This is the phone', 'Phone', 'PHONE'):
+            if any(t == label for t, _, _, _ in ui()):
+                tap(label)
+                break
+        time.sleep(8)
+        shot('linkmeter-2')
+        p = listening()
+        yes(8797 in p, 'ports open: %s' % p)
+        yes(8767 in p, "LinkMeter's relay is open too")
+        open_app()
+        yes('Waiting for the tablet on port 8797' in words(), 'Fast Wi-Fi goes on')
+    crashes()
+
+
 if __name__ == '__main__':
     os.makedirs('out', exist_ok=True)
-    what = sys.argv[1]
-    if what == 'look':
-        look()
+    {'look': look, 'tablet': tablet, 'phone': phone_role}[sys.argv[1]]()
+    if sys.argv[1] != 'look':
+        phone_off()
+        print('%d checks, %d failed' % (n, len(fails)))
+        sys.exit(1 if fails else 0)

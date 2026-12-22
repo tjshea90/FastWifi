@@ -14,6 +14,7 @@ repositories {
 dependencies {
     compileOnly 'org.robolectric:android-all:14-robolectric-10818077'
     testCompileOnly 'org.robolectric:android-all:14-robolectric-10818077'
+    testRuntimeOnly 'org.robolectric:android-all:14-robolectric-10818077' // JUnit looks at the test classes before Robolectric does
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.14.1'
 }
