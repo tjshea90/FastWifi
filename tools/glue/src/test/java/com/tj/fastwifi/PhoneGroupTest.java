@@ -35,7 +35,7 @@ public class PhoneGroupTest {
         app = RuntimeEnvironment.getApplication();
         PretendP2p.forget();
         shadowOf(app).grantPermissions("android.permission.NEARBY_WIFI_DEVICES", "android.permission.POST_NOTIFICATIONS");
-        shadowOf((WifiManager) app.getSystemService(Context.WIFI_SERVICE)).setWifiEnabled(true);
+        ((WifiManager) app.getSystemService(Context.WIFI_SERVICE)).setWifiEnabled(true);
         app.getSharedPreferences("fastwifi", 0).edit().putString("role", "phone").putBoolean("phoneOn", true).putString("code", OLD).commit();
     }
 
@@ -157,13 +157,13 @@ public class PhoneGroupTest {
     public void wifiOffAndOn() {
         start();
         WifiManager wm = (WifiManager) app.getSystemService(Context.WIFI_SERVICE);
-        shadowOf(wm).setWifiEnabled(false);
+        wm.setWifiEnabled(false);
         PretendP2p.group = null;
         app.sendBroadcast(new Intent(WifiManager.WIFI_STATE_CHANGED_ACTION).putExtra(WifiManager.EXTRA_WIFI_STATE, WifiManager.WIFI_STATE_DISABLED));
         PretendP2p.tell();
         later(60);
         assertFalse(PhoneService.groupUp);
-        shadowOf(wm).setWifiEnabled(true);
+        wm.setWifiEnabled(true);
         app.sendBroadcast(new Intent(WifiManager.WIFI_STATE_CHANGED_ACTION).putExtra(WifiManager.EXTRA_WIFI_STATE, WifiManager.WIFI_STATE_ENABLED));
         later(60);
         assertTrue(PhoneService.groupUp);

@@ -1,0 +1,78 @@
+name: emulators
+
+# The app on real Android emulators (tools/emu/emu.py): Android 10 as the tablet, newer ones as the phone. Runs on a work branch when tools/emu
+# or this file changes; not part of a release.
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['tools/emu/**', '.github/workflows/emu.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  emu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ANDROID_AVD_HOME: /home/runner/avd
+      GH_TOKEN: ${{ github.token }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: '29', what: tablet }
+          - { api: '36', what: phone }
+          - { api: '37', what: phone }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Apps and helpers
+        run: |
+          sudo iptables -A OUTPUT -d 192.0.2.0/24 -j DROP
+          ./gradlew --no-daemon -q assembleRelease
+          mkdir -p w/classes && cp app/build/outputs/apk/release/app-release.apk w/new.apk
+          gh release download v1.0.3 -p FastWifi-1.0.3.apk -O w/old.apk
+          FW=app/src/main/java/com/tj/fastwifi
+          javac -proc:none -nowarn -encoding UTF-8 --release 11 -d w/classes $FW/{Ip4,FastProto,FastRelayCore,WakeTail,ErrorBudget,SelectorRest}.java tools/emu/src/com/tj/fastwifi/*.java
+          D8=$(ls "$ANDROID_HOME"/build-tools/*/d8 | sort -V | tail -1); LIB=$(ls "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)
+          "$D8" --min-api 29 --lib "$LIB" --output w/dead.jar $(find w/classes -name '*.class')
+          ls -la w
+      - name: Emulator
+        timeout-minutes: 14
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          SM=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          IMG=$("$SM" --list 2>/dev/null | awk '{print $1}' | grep -E '^system-images;android-${{ matrix.api }}(\.[0-9]+)?;(google_apis|default);x86_64$' | sort -V | tail -1)
+          echo "image: $IMG"
+          (yes || true) | timeout 500 "$SM" --install emulator platform-tools "$IMG" > sm.log 2>&1; tail -2 sm.log
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$(dirname "$SM")/avdmanager" create avd -n t -k "$IMG" --force | tail -1
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"; echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          SIZE=${{ matrix.what == 'tablet' && '600x973' || '576x1248' }}
+          nohup "$ANDROID_HOME/emulator/emulator" -avd t -skin $SIZE -dpi-device ${{ matrix.what == 'tablet' && '170' || '240' }} -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -memory 3072 -cores 3 > emu.log 2>&1 < /dev/null &
+          for i in $(seq 1 90); do
+            [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
+            sleep 4
+          done
+          adb root || true; sleep 4; adb wait-for-device; sleep 8
+          adb shell 'setenforce 0; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; svc power stayon true; input keyevent 82; getenforce; wm size; getprop ro.build.version.sdk'
+      - name: Emulator's own words
+        if: failure()
+        run: tail -40 emu.log sm.log
+      - name: The app
+        timeout-minutes: 14
+        run: cd w && python3 ../tools/emu/emu.py look; python3 ../tools/emu/emu.py ${{ matrix.what }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emu-${{ matrix.api }}
+          path: w/out
+          if-no-files-found: ignore
