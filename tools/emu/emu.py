@@ -238,7 +238,9 @@ def carried(what):
 
 def crashes():
     s = sh('logcat -d -b crash')
-    yes(PKG not in s, 'no crash of the app' + (':\n' + s[-3000:] if PKG in s else ''))
+    mine = 'Process: ' + PKG in s or 'pid: ' in s and '>>> ' + PKG in s  # (the helpers here are of the same package, but not the app)
+    print('     crash log: %d lines; processes: %s' % (s.count('\n'), sorted(set(re.findall(r'Process: (\S+?),|>>> (\S+)', s)))))
+    yes(not mine, 'no crash of the app' + (':\n' + s[-6000:] if mine else ''))
 
 
 def quiet(thread, secs, most):

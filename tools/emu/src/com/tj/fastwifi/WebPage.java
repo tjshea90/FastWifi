@@ -15,6 +15,8 @@ public final class WebPage {
             s.connect(new InetSocketAddress(args[0], 80), 15000);
             s.getOutputStream().write(("GET / HTTP/1.0\r\nHost: " + args[0] + "\r\n\r\n").getBytes("US-ASCII"));
             System.out.println(new BufferedReader(new InputStreamReader(s.getInputStream(), "US-ASCII")).readLine());
+        } catch (java.io.IOException e) {
+            System.out.println("no page: " + e);
         }
     }
 }
