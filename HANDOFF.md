@@ -12,7 +12,7 @@ Package com.tj.fastwifi. One APK, choose Phone or Tablet on first start.
 - v1.0.3: own port 8797 and key label (LinkMeter uses 8767; Tj saw "port busy" and a refused code with LinkMeter on). Never removes another app's Wi-Fi Direct group.
 
 ## 1.1 (2026-12-22, from branch `claude/battery-and-phones`, released by CI from main)
-- [ ] NOT RELEASED YET: wait for `emu.yml` on the last commit, then merge the branch into main without [no-release] in the merge message.
+- Released by the merge of the branch into main (the newest release on GitHub is the state of main; the work branch has nothing more than main).
 Tj: "Fix the fast WiFi app battery drain, and add to fast WiFi a way to save multiple phones so I can use different phone hotspots at different times
 without resetting."
 - Battery: `SelectorRest`, `FastRelayCore`, `TunStack` taken from LinkMeter (the same in its v0.2.350 and v0.2.351; only the package line changed).
@@ -22,7 +22,8 @@ without resetting."
 - Phone: "Make a new code" made the network again and again without end (11 to 21 times in 30 s), now once. "Turn off", the hotspot or a second new code
   while Android is still making the network no longer leaves a wrong network on the air.
 - Independent review of the whole diff; its findings are fixed. Left as they are: Android 11 to 13 forget over a restart which phone comes first (not this
-  tablet), and Android 10 leaves a network without internet of its own out for ten minutes after it was joined (the waiting text says to switch Wi-Fi off and on).
+  tablet); a phone that gets a new code while the tablet stays on its hotspot is noticed at the tablet's first new connection, not at a name lookup (the relay
+  leaves datagrams with an unknown code unanswered; LinkMeter's engine, same in 1.0.3); and Android 10 leaves a network without internet of its own out for ten minutes after it was joined (the waiting text says to switch Wi-Fi off and on).
 - Tests: `tools/test.sh` (no Android), `tools/glue` (Robolectric), `tools/emu` (Android 10, 16, 17 emulators). A red `tools/test.sh` now stops a release.
 
 Design: a code from 1.0.x has 12 letters and all such phones share one network name (DIRECT-FW-FastWifi). A code made by 1.1 has 15 letters and gives the

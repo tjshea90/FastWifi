@@ -353,8 +353,9 @@ def tablet():
 
     print('--- a phone that is not saved, on the hotspot of a saved one')
     phone_on(C)
-    for _ in range(3):  # the tablet does not ask by itself (that would cost battery): it notices when something is opened
-        sh('CLASSPATH=/data/local/tmp/dead.jar timeout 8 app_process /system/bin com.tj.fastwifi.WebPage example.com', 15)
+    # The tablet does not ask by itself (that would cost battery): it notices at the first connection. By address: a relay that does not know the
+    # code says so to a connection, but leaves a question for a name (a datagram) unanswered, and Android may have forgotten the name by now.
+    print('     ' + sh('CLASSPATH=/data/local/tmp/dead.jar timeout 8 app_process /system/bin com.tj.fastwifi.WebPage 1.1.1.1', 15).strip())
     t = wait('none of the saved ones', 90)
     yes(t is not None, 'the tablet says so')
     shot('stranger')
