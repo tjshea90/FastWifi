@@ -5,6 +5,7 @@
 - Tj's app: a standalone "Fast Wi-Fi" built from LinkMeter's fast Wi-Fi feature. LinkMeter is read only: never change it.
 - Read `HANDOFF.md` first: done, next, how to resume, and how to type-check without Gradle.
 - Builds and releases only on GitHub Actions (push to `main`). `[no-release]` in a commit message skips the release.
+- **Release check first, every time (Tj, 2026-12-26; rule 3 of "Standing rules for all work" in `CLAUDE.md`):** before a push to `main` that releases, compare with the last released version. Nothing that worked may be broken, slower or gone, and no more battery, CPU or RAM than needed (look for battery leaks and races). Write what was tested, and what was not, into the handoff.
 - Own port 8797. Never use LinkMeter's ports (8765-8767) and never remove another app's Wi-Fi Direct group.
 
 ## Cut-off handoff rule (Tj, 2026-12-20, permanent)
@@ -40,3 +41,7 @@ Added on top of every other rule in this file; it changes and removes none of th
 **4. Models and effort** (Tj, 2026-12-19, the model updated 2026-12-21): "claude code workers should be deployed at Opus 5.6 at Their maximum Effort level. Agents and subagents should be opus 5.6 max". This holds wherever a model or an effort can be chosen; a session that can't choose its own carries on with the one it has. The best code quality comes before time and usage.
 
 **5. Big Java jobs** (Tj, 2026-12-20): for a large job in Java code (many files, or a big round of changes), install the Java language server (jdtls) at the start of the session, so that the jdtls-lsp plugin catches errors while editing. Small jobs skip it, because the GitHub Actions build still catches compile errors.
+
+**6. Review findings** (Tj, 2026-12-12): "Do not assume correctness". Check every finding in the code before you fix it.
+
+**A new repository** gets all of these rules in its `CLAUDE.md`, and a `HANDOFF.md`, with its first commit.
